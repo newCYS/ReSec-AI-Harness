@@ -308,16 +308,6 @@ is not counted as complete until its phase verifier passes.
 
 ---
 
-## Provenance and licensing
-
-ReSec AI is a Rust port and substantial extension of **Prime Agent** (MIT), with components
-adapted from **Craft Anything** (MIT OR Apache-2.0). **OpenCode** (MIT) is used as the
-behavioural and wire-shape specification for the compatibility layer. **Sentinel Agents** was
-used as prompt and policy inspiration and re-authored. The GPL-2.0-only **AnyPS5** project was
-used as a behavioural specification only; no code from it is copied, translated, or linked.
-
-See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for copyright statements and licence text.
-
 ## License
 
 Licensed under either of
