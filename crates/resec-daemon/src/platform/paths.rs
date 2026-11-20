@@ -1,0 +1,117 @@
+//! Per-OS daemon endpoint naming: Unix socket files under
+//! `<tmpdir>/resec-<uid>/`; Windows named pipes in the `\\.\\pipe\\`
+//! namespace (fixed daemon pipe, hashed worker pipes) - the TS product's
+//! exact split.
+use std::path::{Path, PathBuf};
+
+use crate::paths::hash_key;
+
+/// Default directory holding daemon socket files (Unix).
+#[cfg(unix)]
+pub fn socket_dir() -> PathBuf {
+    let uid = resec_core::platform::process::current_user_id();
+    let tmp = std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    tmp.join(format!("resec-{uid}"))
+}
+
+/// The socket-dir half of a discovery state root on Windows: TS computes
+/// `<tmpdir>/resec-user` so `DaemonStateRoot` keeps one shape.
+#[cfg(not(unix))]
+#[must_use]
+pub fn socket_dir() -> PathBuf {
+    std::env::temp_dir().join("resec-user")
+}
+
+/// Default supervisor endpoint: `daemon.sock` in the socket dir (Unix) or
+/// the fixed daemon pipe name (Windows).
+#[cfg(unix)]
+#[must_use]
+pub fn default_daemon_socket_path() -> PathBuf {
+    socket_dir().join("daemon.sock")
+}
+
+#[cfg(not(unix))]
+#[must_use]
+pub fn default_daemon_socket_path() -> PathBuf {
+    PathBuf::from(r"\\.\pipe\resec-daemon")
+}
+
+/// Worker endpoint next to the supervisor's: hashed supervisor key plus the
+/// worker id prefix (TS `workerSocketPath`).
+#[cfg(unix)]
+#[must_use]
+pub fn worker_socket_path(supervisor_socket_path: &Path, worker_id: &str) -> PathBuf {
+    let key = hash_key(&supervisor_socket_path.to_string_lossy(), 12);
+    socket_dir().join(format!(
+        "worker-{key}-{}.sock",
+        &worker_id[..12.min(worker_id.len())]
+    ))
+}
+
+#[cfg(not(unix))]
+#[must_use]
+pub fn worker_socket_path(supervisor_socket_path: &Path, worker_id: &str) -> PathBuf {
+    let key = hash_key(&supervisor_socket_path.to_string_lossy(), 12);
+    PathBuf::from(format!(
+        r"\\.\pipe\resec-worker-{key}-{}",
+        &worker_id[..12.min(worker_id.len())]
+    ))
+}
+
+// Socket-filesystem identity is the shared platform contract
+// `resec_types::platform::socket_identity`: the same helper serves stale-file
+// cleanup here and direct-transport ticket validation in the clients.
+
+pub use resec_types::daemon::SocketIdentity;
+pub use resec_types::platform::socket_identity;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn default_socket_uses_the_same_real_uid_as_the_typescript_daemon() {
+        let output = std::process::Command::new("id")
+            .arg("-ru")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let uid = String::from_utf8(output.stdout).unwrap();
+        let tmp = std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+        assert_eq!(socket_dir(), tmp.join(format!("resec-{}", uid.trim())));
+    }
+
+    #[test]
+    fn worker_socket_names_are_deterministic() {
+        let supervisor = Path::new("/tmp/resec-1/daemon.sock");
+        let a = worker_socket_path(supervisor, "0123456789abcdef");
+        let b = worker_socket_path(supervisor, "fedcba9876543210");
+        assert_ne!(a, b);
+        // Only the first 12 id characters key the name.
+        assert_eq!(a, worker_socket_path(supervisor, "0123456789abffff"));
+        #[cfg(unix)]
+        assert!(a.starts_with(socket_dir()));
+    }
+
+    /// The Windows endpoint names (TS win32 arms): the fixed daemon pipe
+    /// name and the hashed worker pipe name in the `\\.\\pipe\\` namespace.
+    #[test]
+    #[cfg(windows)]
+    fn windows_endpoints_are_the_ts_pipe_names() {
+        assert_eq!(
+            default_daemon_socket_path(),
+            PathBuf::from(r"\\.\pipe\resec-daemon")
+        );
+        let supervisor = Path::new(r"\\.\pipe\resec-daemon");
+        let a = worker_socket_path(supervisor, "0123456789abcdef");
+        let rendered = a.to_string_lossy();
+        assert!(
+            rendered.starts_with(r"\\.\pipe\resec-worker-"),
+            "the worker pipe namespace: {rendered}"
+        );
+        assert!(
+            rendered.ends_with("-0123456789ab"),
+            "the 12-char id suffix: {rendered}"
+        );
+    }
+}

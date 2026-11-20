@@ -1,0 +1,244 @@
+# CI gates for ReSec AI: multi-OS compile, lint, test, and release guarantees.
+# `.github/workflows/` is the single home for workflow files.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  SHARD_COUNT: "8"
+
+jobs:
+  # The touched-crate path filter (PR smoke test selection).
+  # Push and merge_group waves run the full selection; PR waves select touched crates
+  # and their reverse dependencies, failing safe to the full selection on non-crate paths.
+  changes:
+    name: touched crates (PR) / full selection (push + queue)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    outputs:
+      crates: ${{ steps.select.outputs.crates }}
+      scope: ${{ steps.select.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select touched crates
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "${{ github.event_name }} wave: the full selection"
+            echo "crates=" >> "${GITHUB_OUTPUT}"
+            echo "scope=all" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+            --paginate --jq '.[] | [.filename, .previous_filename // ""] | @tsv' \
+            > "${RUNNER_TEMP}/pr-files.tsv"
+          python3 scripts/ci_pr_crates.py "${RUNNER_TEMP}/pr-files.tsv"
+      - name: Report selection
+        run: |
+          set -euo pipefail
+          echo "wave selection: ${{ steps.select.outputs.scope }}"
+          if [ -n "${{ steps.select.outputs.crates }}" ]; then
+            echo "crates under test: ${{ steps.select.outputs.crates }}"
+          fi
+
+  fmt:
+    name: format check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  xtask-gates:
+    name: xtask architecture & integrity gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Run architecture layer DAG gate
+        run: cargo xtask layers
+      - name: Run lock acquisition ordering gate
+        run: cargo xtask locks
+      - name: Run secrets pattern scan
+        run: cargo xtask secrets
+      - name: Run third-party attribution notices & clean-room shingle gate
+        run: cargo xtask notices
+
+  clippy-workspace:
+    name: clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: clippy-${{ matrix.os }}
+      - name: Check workspace targets
+        run: cargo check --workspace --all-targets --locked
+      - name: Clippy workspace targets (-D warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test-shard:
+    name: test shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    needs: [changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: test-shards
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Resolve this shard's selection
+        id: selection
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_test_shard.py --shard ${{ matrix.shard }} --total ${{ env.SHARD_COUNT }} \
+            --crates "${{ needs.changes.outputs.crates }}" --print-selection
+      - name: Build workspace binaries
+        if: steps.selection.outputs.units != '0'
+        run: cargo build --locked --workspace --bins
+      - name: Run test subset
+        run: |
+          python3 scripts/ci_test_shard.py --shard ${{ matrix.shard }} --total ${{ env.SHARD_COUNT }} \
+            --crates "${{ needs.changes.outputs.crates }}" \
+            --manifest "$RUNNER_TEMP/shard-manifest-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json"
+      - name: Upload shard manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-manifest-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shard-manifest-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json
+
+  test-summary:
+    name: test summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [test-shard]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-manifest-*
+          merge-multiple: true
+          path: manifests
+      - name: Audit shard partition and merge reports
+        run: |
+          python3 scripts/test_ci_test_shard.py
+          python3 scripts/test_ci_pr_crates.py
+          python3 scripts/test_ci_test_shard_summary.py
+          python3 scripts/ci_test_shard_summary.py --total ${{ env.SHARD_COUNT }} --dir manifests
+
+  os-smoke-tests:
+    name: os smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: os-smoke-${{ matrix.os }}
+      - name: Fast deterministic gate suite
+        run: cargo test -p xtask -p resec-types -p resec-telemetry -p resec-agent --lib --bins
+
+  windows-cross:
+    name: windows cross-check (x86_64-pc-windows-gnu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+          components: clippy
+      - name: Install mingw cross toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-cross
+      - run: cargo check --locked --workspace --target x86_64-pc-windows-gnu --all-targets
+      - run: cargo clippy --locked --workspace --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+
+  deny:
+    name: supply chain security (cargo-deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses

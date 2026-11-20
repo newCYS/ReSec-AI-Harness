@@ -1,0 +1,125 @@
+[
+  {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "api": "openai-completions",
+    "default_base_url": "https://openrouter.ai/api/v1",
+    "env_var": "OPENROUTER_API_KEY",
+    "requires_api_key": true,
+    "default_headers": {
+      "HTTP-Referer": "https://resec.ai",
+      "X-Title": "ReSec AI"
+    },
+    "strip_path_suffixes": [],
+    "aliases": ["open-router"],
+    "description": "Unified interface to open and commercial models with model routing and fallback."
+  },
+  {
+    "id": "ollama",
+    "name": "Ollama",
+    "api": "openai-completions",
+    "default_base_url": "http://127.0.0.1:11434/v1",
+    "env_var": "OLLAMA_API_KEY",
+    "requires_api_key": false,
+    "default_headers": {},
+    "strip_path_suffixes": ["/v1", "/api"],
+    "aliases": ["ollama-local"],
+    "description": "Local runner for Llama, Mistral, Gemma, DeepSeek, and other open weights."
+  },
+  {
+    "id": "lmstudio",
+    "name": "LM Studio",
+    "api": "openai-completions",
+    "default_base_url": "http://127.0.0.1:1234/v1",
+    "env_var": "LMSTUDIO_API_KEY",
+    "requires_api_key": false,
+    "default_headers": {},
+    "strip_path_suffixes": ["/api/v1", "/v1"],
+    "aliases": ["lm-studio"],
+    "description": "Desktop LLM runner with local inference server on port 1234."
+  },
+  {
+    "id": "vllm",
+    "name": "vLLM",
+    "api": "openai-completions",
+    "default_base_url": "http://127.0.0.1:8000/v1",
+    "env_var": "VLLM_API_KEY",
+    "requires_api_key": false,
+    "default_headers": {},
+    "strip_path_suffixes": ["/v1"],
+    "aliases": ["vllm-local"],
+    "description": "High-throughput, memory-efficient LLM serving engine with PagedAttention."
+  },
+  {
+    "id": "generic-openai",
+    "name": "OpenAI Compatible",
+    "api": "openai-completions",
+    "default_base_url": "https://api.openai.com/v1",
+    "env_var": "OPENAI_API_KEY",
+    "requires_api_key": false,
+    "default_headers": {},
+    "strip_path_suffixes": [],
+    "aliases": ["openai-compatible", "local-openai", "custom-openai", "openai-custom"],
+    "description": "Generic OpenAI-compatible chat completions endpoint (local server, proxy, or self-hosted gateway)."
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "api": "openai-completions",
+    "default_base_url": "https://api.deepseek.com/v1",
+    "env_var": "DEEPSEEK_API_KEY",
+    "requires_api_key": true,
+    "default_headers": {},
+    "strip_path_suffixes": [],
+    "aliases": ["deepseek-ai"],
+    "description": "DeepSeek official API (DeepSeek-V3, DeepSeek-R1)."
+  },
+  {
+    "id": "groq",
+    "name": "Groq",
+    "api": "openai-completions",
+    "default_base_url": "https://api.groq.com/openai/v1",
+    "env_var": "GROQ_API_KEY",
+    "requires_api_key": true,
+    "default_headers": {},
+    "strip_path_suffixes": [],
+    "aliases": ["groq-cloud"],
+    "description": "Groq LPU high-speed inference engine."
+  },
+  {
+    "id": "cerebras",
+    "name": "Cerebras",
+    "api": "openai-completions",
+    "default_base_url": "https://api.cerebras.ai/v1",
+    "env_var": "CEREBRAS_API_KEY",
+    "requires_api_key": true,
+    "default_headers": {},
+    "strip_path_suffixes": [],
+    "aliases": [],
+    "description": "Cerebras wafer-scale engine inference API."
+  },
+  {
+    "id": "together",
+    "name": "Together AI",
+    "api": "openai-completions",
+    "default_base_url": "https://api.together.xyz/v1",
+    "env_var": "TOGETHER_API_KEY",
+    "requires_api_key": true,
+    "default_headers": {},
+    "strip_path_suffixes": [],
+    "aliases": ["together-ai"],
+    "description": "Together AI cloud platform for open-source AI models."
+  },
+  {
+    "id": "xai",
+    "name": "xAI (Grok)",
+    "api": "openai-completions",
+    "default_base_url": "https://api.x.ai/v1",
+    "env_var": "XAI_API_KEY",
+    "requires_api_key": true,
+    "default_headers": {},
+    "strip_path_suffixes": [],
+    "aliases": ["grok"],
+    "description": "xAI Grok official API."
+  }
+]

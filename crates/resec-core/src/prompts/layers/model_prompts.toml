@@ -1,0 +1,36 @@
+# Per-model system-prompt additions.
+#
+# File names resolve inside the agent dir; absolute paths and ".." are rejected.
+# The user map is <agent_dir>/model-prompts.toml; matching, order, and
+# error rules live in resec_core::prompts::model_prompts.
+
+[[rule]]
+match = ["glm-5.3*"]
+files = ["bash-over-subprocess.md"]
+
+[[rule]]
+match = [
+    "gemini*",
+    "*gemini*",
+    "google/*",
+    "vertex/*",
+]
+files = ["gemini.md"]
+
+[[rule]]
+match = [
+    "claude*",
+    "*claude*",
+    "anthropic/*",
+]
+files = ["anthropic.md"]
+
+[[rule]]
+match = [
+    "gpt*",
+    "*gpt*",
+    "openai/*",
+    "o1*",
+    "o3*",
+]
+files = ["openai.md"]

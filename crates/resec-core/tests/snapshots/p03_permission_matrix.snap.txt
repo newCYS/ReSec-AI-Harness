@@ -1,0 +1,7 @@
+| agent            | read  | write | edit  | shell(ls) | shell(git push) | shell(rm -rf /) | webfetch | task  | mcp   |
+|------------------|-------|-------|-------|-----------|-----------------|-----------------|----------|-------|-------|
+| build            | allow | allow | allow | allow     | ask             | deny            | allow    | allow | allow |
+| plan             | allow | deny  | deny  | allow     | ask             | deny            | allow    | allow | allow |
+| explore          | allow | deny  | deny  | allow     | ask             | deny            | allow    | deny  | deny  |
+| orchestrator     | allow | deny  | deny  | deny      | deny            | deny            | allow    | allow | allow |
+| security-testing | allow | deny  | deny  | allow     | ask             | deny            | allow    | deny  | allow |

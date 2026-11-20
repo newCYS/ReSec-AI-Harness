@@ -1,0 +1,50 @@
+[package]
+name = "resec-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Session supervisor, worker processes, and wire protocol."
+
+[dependencies]
+resec-types = { path = "../resec-types" }
+resec-core = { path = "../resec-core" }
+resec-agent = { path = "../resec-agent" }
+resec-ai = { path = "../resec-ai" }
+resec-telemetry = { path = "../resec-telemetry" }
+anyhow = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util.workspace = true
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[dev-dependencies]
+filetime = "0.2"
+tempfile = "3"
+socket2 = "0.6"
+# The supervisor property suite draws sibling rosters for the live
+# rename ladder; the plain std features are enough (no fork/timeout).
+proptest = { workspace = true }
+# Test-only: `ModelCatalog::with_urls` + the compiled offline Prime
+# Inference entries build the loopback catalog the session-model restore
+# tests script (the resec-core tests/common pattern, in-crate), and the
+# catalog-repo child-resolution regression writes the layer-A disk cache
+# in the resec-models snapshot shape; the crate's runtime surface goes
+# through resec-core.
+resec-models = { path = "../resec-models" }
+url = "2"
+# The MCP catalog e2e seeds the fetch lane's snapshot envelope: the real
+# catalog url/scope constants keep the seeded cache byte-honest.
+# `test-util` (tokio time pause) is test-only: the mutation-drain latch test
+# drives real timeouts through the paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+
+[[bin]]
+name = "resec-daemon"
+path = "src/main.rs"
+
+[lints]
+workspace = true

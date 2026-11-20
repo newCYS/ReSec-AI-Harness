@@ -1,0 +1,10 @@
+*** Begin Patch
+*** Add File: added.txt
++hello patch
+*** Update File: target.txt
+@@
+ line1
+-old line
++new line
+ line3
+*** End Patch

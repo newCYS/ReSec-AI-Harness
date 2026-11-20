@@ -1,0 +1,15 @@
+/target
+/bin/
+/reference/
+/resec-ai-plan/
+/docs/plan/
+/units/
+/*.zip
+/wt/
+__pycache__/
+*.pyc
+steer-queue-runs/
+clippy-*.log
+fmt-*.log
+tests-*.log
+test-compile-*.log

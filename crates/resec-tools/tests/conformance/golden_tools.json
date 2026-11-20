@@ -1,0 +1,139 @@
+{
+  "optional_feature_gated_tools": [
+    "image_generate",
+    "artifact"
+  ],
+  "aliases": {
+    "bash": "shell"
+  },
+  "tools": [
+    {
+      "id": "edit",
+      "required": ["newString", "oldString", "path"],
+      "properties": ["newString", "oldString", "path", "replaceAll"],
+      "cancel_args": { "path": "a.txt", "oldString": "a", "newString": "b" }
+    },
+    {
+      "id": "glob",
+      "required": ["pattern"],
+      "properties": ["hidden", "limit", "path", "pattern"],
+      "cancel_args": { "pattern": "*" }
+    },
+    {
+      "id": "grep",
+      "required": ["pattern"],
+      "properties": ["caseSensitive", "include", "limit", "literal", "path", "pattern"],
+      "cancel_args": { "pattern": "alpha" }
+    },
+    {
+      "id": "list_mcp_resources",
+      "required": [],
+      "properties": ["server"],
+      "cancel_args": {}
+    },
+    {
+      "id": "patch",
+      "required": ["patchText"],
+      "properties": ["patchText"],
+      "cancel_args": { "patchText": "*** Begin Patch\n*** End Patch" }
+    },
+    {
+      "id": "question",
+      "required": ["questions"],
+      "properties": ["questions"],
+      "cancel_args": {
+        "questions": [
+          {
+            "question": "Continue?",
+            "header": "Confirm",
+            "options": [{ "label": "Yes", "description": "Proceed" }]
+          }
+        ]
+      }
+    },
+    {
+      "id": "read",
+      "required": ["path"],
+      "properties": ["limit", "offset", "path"],
+      "cancel_args": { "path": "sample.txt" }
+    },
+    {
+      "id": "read_mcp_resource",
+      "required": ["server", "uri"],
+      "properties": ["server", "uri"],
+      "cancel_args": { "server": "docs", "uri": "docs://readme" }
+    },
+    {
+      "id": "schedule_create",
+      "required": ["prompt"],
+      "properties": ["ends", "if", "name", "prompt", "until", "when"],
+      "cancel_args": { "when": { "in": "5m" }, "prompt": "check" }
+    },
+    {
+      "id": "schedule_delete",
+      "required": ["id"],
+      "properties": ["id"],
+      "cancel_args": { "id": "sched-1" }
+    },
+    {
+      "id": "schedule_list",
+      "required": [],
+      "properties": [],
+      "cancel_args": {}
+    },
+    {
+      "id": "schedule_pause",
+      "required": ["id"],
+      "properties": ["id"],
+      "cancel_args": { "id": "sched-1" }
+    },
+    {
+      "id": "schedule_resume",
+      "required": ["id"],
+      "properties": ["id"],
+      "cancel_args": { "id": "sched-1" }
+    },
+    {
+      "id": "shell",
+      "required": ["command"],
+      "properties": ["background", "command", "timeout", "workdir"],
+      "cancel_args": { "command": "echo ok" }
+    },
+    {
+      "id": "skill",
+      "required": ["id"],
+      "properties": ["id"],
+      "cancel_args": { "id": "demo" }
+    },
+    {
+      "id": "subagent",
+      "required": ["agent", "description", "prompt"],
+      "properties": ["agent", "description", "model", "prompt", "sessionID"],
+      "cancel_args": { "agent": "explore", "description": "Scan", "prompt": "List files" }
+    },
+    {
+      "id": "todowrite",
+      "required": ["todos"],
+      "properties": ["todos"],
+      "cancel_args": { "todos": [{ "content": "Task", "status": "pending" }] }
+    },
+    {
+      "id": "webfetch",
+      "required": ["url"],
+      "properties": ["format", "timeout", "url"],
+      "cancel_args": { "url": "http://127.0.0.1:1/" }
+    },
+    {
+      "id": "websearch",
+      "required": ["query"],
+      "properties": ["providerID", "query"],
+      "cancel_args": { "query": "rust conformance" }
+    },
+    {
+      "id": "write",
+      "required": ["content", "path"],
+      "properties": ["content", "path"],
+      "cancel_args": { "path": "out.txt", "content": "ok" }
+    }
+  ]
+}

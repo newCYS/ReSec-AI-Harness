@@ -1,0 +1,46 @@
+//! `resec-daemon`: supervisor and session-worker binary.
+
+use std::path::PathBuf;
+
+use anyhow::{anyhow, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    // Same allocator cap as the resec binary: large transient phases
+    // (session loads, attach snapshots) must not leave per-arena high-water
+    // pages resident.
+    resec_types::memory_release::cap_thread_arenas();
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap_or_else(|| {
+        eprintln!("usage: resec-daemon <supervisor|worker> [options]");
+        std::process::exit(2);
+    });
+    match command.as_str() {
+        "supervisor" => {
+            let mut socket_path = None;
+            let mut agent_dir = None;
+            let mut args = args.peekable();
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--socket" => socket_path = args.next().map(PathBuf::from),
+                    "--agent-dir" => agent_dir = args.next().map(PathBuf::from),
+                    other => return Err(anyhow!("unknown supervisor option: {other}")),
+                }
+            }
+            let agent_dir = match agent_dir {
+                Some(dir) => dir,
+                None => resec_daemon::paths::agent_dir()?,
+            };
+            let options = resec_daemon::supervisor::SupervisorOptions {
+                socket_path: socket_path
+                    .unwrap_or_else(resec_daemon::socket::default_daemon_socket_path),
+                agent_dir,
+            };
+            resec_daemon::supervisor::run_supervisor(options).await
+        }
+        "worker" => resec_daemon::worker::run_worker().await,
+        other => Err(anyhow!(
+            "unknown command: {other} (expected supervisor|worker)"
+        )),
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "resec-testkit"
+description = "Scripted faux provider harness, test fixtures, and streaming simulators for ReSec AI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+resec-types = { workspace = true }
+resec-ai = { workspace = true }
+resec-agent = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "macros"] }
+tempfile = "3"

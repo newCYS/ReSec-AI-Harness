@@ -1,0 +1,22 @@
+[package]
+name = "resec-perm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ordered permission rulesets, shell resource extraction, saved grants, reply flow, and path guards."
+
+[dependencies]
+resec-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
