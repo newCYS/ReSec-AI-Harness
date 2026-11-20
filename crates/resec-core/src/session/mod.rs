@@ -2,6 +2,7 @@
 pub mod discovery;
 pub mod manager;
 pub mod manager_ext;
+pub mod revert;
 pub mod title;
 pub mod tree;
 pub mod window;
