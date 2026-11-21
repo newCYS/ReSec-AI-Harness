@@ -5,6 +5,8 @@
 //! loose object in a caller-supplied, session-scoped directory; no git child
 //! process is started and the user's git history is never modified.
 
+#![forbid(unsafe_code)]
+
 mod objects;
 mod snapshot;
 #[cfg(test)]
