@@ -1,14 +1,16 @@
 //! `resec prompt`: dump the fully-assembled effective system prompt with
 //! its per-layer breakdown, without starting a session or a provider.
 
-use resec_core::resources::{load_resources, ResourceLoaderOptions};
-use resec_core::settings::SettingsManager;
+use resec_core::session_engine::context::{
+    assemble_session_context_sync, AssembledSessionContext, SessionContextRequest,
+};
 
 use crate::config::get_agent_dir;
 
 /// The command's parsed arguments.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct PromptCommandArgs {
+    agent: Option<String>,
     model: Option<String>,
     cwd: Option<String>,
     json: bool,
@@ -20,6 +22,12 @@ fn parse_args(args: &[String]) -> Result<PromptCommandArgs, String> {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => parsed.json = true,
+            "--agent" => {
+                let Some(value) = rest.next() else {
+                    return Err("--agent requires a value".to_string());
+                };
+                parsed.agent = Some(value.clone());
+            }
             "--model" => {
                 let Some(value) = rest.next() else {
                     return Err("--model requires a value".to_string());
@@ -57,15 +65,15 @@ pub fn run_prompt_command(args: &[String]) -> i32 {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
-    match assemble_breakdown(&cwd, parsed.model.as_deref()) {
-        Ok((breakdown, errors)) => {
-            for error in &errors {
+    match assemble_context(&cwd, parsed.model.as_deref(), parsed.agent.as_deref()) {
+        Ok(assembled) => {
+            for error in &assembled.warnings {
                 eprintln!("Error: {error}");
             }
             if parsed.json {
-                print_json(&breakdown);
+                println!("{}", assembled.to_breakdown_json());
             } else {
-                print_text(&breakdown);
+                println!("{}", assembled.format_layer_breakdown_text());
             }
             0
         }
@@ -84,127 +92,21 @@ pub fn assemble_breakdown_for_test(
     cwd: &std::path::Path,
     model: Option<&str>,
 ) -> anyhow::Result<(resec_core::prompts::SystemPromptBreakdown, Vec<String>)> {
-    assemble_breakdown(cwd, model)
+    let assembled = assemble_context(cwd, model, None)?;
+    Ok((assembled.breakdown, assembled.warnings))
 }
 
-fn assemble_breakdown(
+fn assemble_context(
     cwd: &std::path::Path,
     model: Option<&str>,
-) -> anyhow::Result<(resec_core::prompts::SystemPromptBreakdown, Vec<String>)> {
+    agent: Option<&str>,
+) -> anyhow::Result<AssembledSessionContext> {
     let agent_dir = get_agent_dir();
-    let model_prompts = resec_core::prompts::model_prompts::load_model_prompts(model, &agent_dir);
-    let settings = SettingsManager::create(cwd, &agent_dir);
-    // MCP gating: auth-gated built-in integrations drop their skills; enabled persistent generic
-    // servers add the prompt MCP guidance.
-    let user_servers = settings
-        .settings()
-        .mcp_servers
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(server, config)| {
-            serde_json::from_value(config)
-                .ok()
-                .map(|parsed| (server, parsed))
-        })
-        .collect::<std::collections::HashMap<String, resec_core::mcp::McpServerConfig>>();
-    let (skill_overrides, generic_servers, _manager) =
-        resec_core::mcp::McpManager::prompt_gating(user_servers, &agent_dir);
-    // The decision-api skill rides the prompt only while the Decision API is
-    // configured (decisionApi.systemOneModel is set).
-    let decision_api_configured = resec_core::session_engine::decision_api::decision_api_configured(
-        resec_core::settings::SettingsManager::create(cwd, &agent_dir).settings(),
-    );
-    let mut resources = load_resources(ResourceLoaderOptions {
-        extra_builtin_skill_overrides: skill_overrides,
-        system_prompt: None,
-        ..ResourceLoaderOptions::new(cwd.to_path_buf(), agent_dir)
-    })?;
-    if !decision_api_configured {
-        resources.skills.retain(|skill| {
-            skill.name != resec_core::session_engine::decision_api::DECISION_API_SKILL_NAME
-        });
-    }
-    let breakdown = resec_core::prompts::system_prompt::system_prompt_breakdown(
-        &resec_core::prompts::BuildSystemPromptOptions {
-            cwd: cwd.display().to_string(),
-            // A dump has no session file; the tail states the value it uses.
-            messages_path: None,
-            custom_prompt: resources.system_prompt.clone(),
-            context_files: resources
-                .agents_files
-                .iter()
-                .map(|file| (file.path.display().to_string(), file.content.clone()))
-                .collect(),
-            skills: resources.skills.clone(),
-            // The shipped model-tool surface: `python_repl` only; bash/edit are kernel-resident
-            // programmatic tools.
-            selected_tools: Some(vec![resec_types::ai::PYTHON_TOOL_NAME]),
-            allow_recursion: Some(true),
-            generic_mcp_servers: generic_servers,
-            rlm_depth: Some(0),
-            model_prompt_extras: model_prompts.extras.as_deref(),
-            ..Default::default()
-        },
-    );
-    Ok((breakdown, model_prompts.errors))
-}
-
-fn print_text(breakdown: &resec_core::prompts::SystemPromptBreakdown) {
-    println!("# resec system prompt breakdown");
-    println!();
-    println!("cached prefix (static layers, byte-stable across sessions):");
-    for segment in &breakdown.segments {
-        if segment.kind == resec_core::prompts::SegmentKind::Static {
-            print_segment(segment);
-        }
-    }
-    println!("dynamic tail (session-specific, appended after the cached prefix):");
-    for segment in &breakdown.segments {
-        if segment.kind == resec_core::prompts::SegmentKind::Dynamic {
-            print_segment(segment);
-        }
-    }
-    println!();
-    println!(
-        "cached prefix: {} of {} total chars; dynamic tail follows",
-        breakdown.cached_prefix_len,
-        breakdown.assembled.len()
-    );
-    println!();
-    println!("{}", breakdown.assembled);
-}
-
-fn print_segment(segment: &resec_core::prompts::PromptSegment) {
-    println!(
-        "  {:<20} {:<38} {:>7} chars",
-        segment.name,
-        segment.source,
-        segment.text.chars().count()
-    );
-}
-
-fn print_json(breakdown: &resec_core::prompts::SystemPromptBreakdown) {
-    let segments = breakdown
-        .segments
-        .iter()
-        .map(|segment| {
-            serde_json::json!({
-                "name": segment.name,
-                "kind": if segment.kind == resec_core::prompts::SegmentKind::Static { "static" } else { "dynamic" },
-                "source": segment.source,
-                "chars": segment.text.chars().count(),
-            })
-        })
-        .collect::<Vec<_>>();
-    println!(
-        "{}",
-        serde_json::json!({
-            "segments": segments,
-            "cachedPrefixLen": breakdown.cached_prefix_len,
-            "prompt": breakdown.assembled,
-        })
-    );
+    let mut request = SessionContextRequest::new(cwd, agent_dir);
+    request.model_selector = model.map(str::to_string);
+    request.role.agent_id = agent.map(str::to_string);
+    request.role.can_spawn = true;
+    assemble_session_context_sync(&request, None).map_err(anyhow::Error::from)
 }
 
 #[cfg(test)]
@@ -214,6 +116,8 @@ mod tests {
     #[test]
     fn parses_flags() {
         let parsed = parse_args(&[
+            "--agent".to_string(),
+            "explore".to_string(),
             "--model".to_string(),
             "mock/mock-1".to_string(),
             "--json".to_string(),
@@ -221,12 +125,17 @@ mod tests {
             "/w".to_string(),
         ])
         .unwrap();
+        assert_eq!(parsed.agent.as_deref(), Some("explore"));
         assert_eq!(parsed.model.as_deref(), Some("mock/mock-1"));
         assert_eq!(parsed.cwd.as_deref(), Some("/w"));
         assert!(parsed.json);
         assert_eq!(
             parse_args(&["--bogus".to_string()]),
             Err("unknown option \"--bogus\"".to_string())
+        );
+        assert_eq!(
+            parse_args(&["--agent".to_string()]),
+            Err("--agent requires a value".to_string())
         );
         assert_eq!(
             parse_args(&["--model".to_string()]),
@@ -242,7 +151,8 @@ mod tests {
     #[test]
     fn assembles_the_layered_prompt_for_a_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let (breakdown, errors) = assemble_breakdown(dir.path(), Some("mock/mock-1")).unwrap();
+        let (breakdown, errors) =
+            assemble_breakdown_for_test(dir.path(), Some("mock/mock-1")).unwrap();
         assert!(errors.is_empty());
         assert!(breakdown.assembled.starts_with("# resec harness"));
         assert!(breakdown
@@ -264,5 +174,17 @@ mod tests {
                 segment.name
             );
         }
+    }
+
+    #[test]
+    fn assembles_agent_override_and_project_instructions() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "CLI prompt instruction line").unwrap();
+        let assembled = assemble_context(dir.path(), None, Some("explore")).unwrap();
+        assert_eq!(assembled.agent.id, "explore");
+        assert!(assembled.system_prompt().contains("file search specialist"));
+        assert!(assembled
+            .system_prompt()
+            .contains("CLI prompt instruction line"));
     }
 }

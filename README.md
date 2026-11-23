@@ -46,7 +46,7 @@ stronger focus on sandboxed execution and durable sessions.
 | **Configuration** | `resec.json` + `opencode.json`, JSONC stripping, `{env:VAR}` / `{file:path}` substitution, layered precedence, config watching, and `.resec`/`.opencode`/`.claude`/`.agents` discovery. |
 | **Agents & commands** | Built-in `build`, `plan`, `general`, `explore`, `compaction`, `title`, and `summary` agents; markdown-defined agents, commands, and skills; `@name` subagent dispatch; `AGENTS.md`/`CLAUDE.md` instruction discovery. |
 | **Permissions** | Ordered last-match-wins allow/ask/deny rules, saved grants (global/project), shell resource scanning, workspace path guards, symlink containment, and never-unasked protections for sensitive paths and commands. |
-| **Sessions** | Append-only JSONL tree with branches, fork/clone/move, portable JSON bundle import/export (with secret/path redaction), static HTML export, per-turn git-object workspace snapshots (`/undo`/`/redo` and diffs), a durable `resec-agent` turn loop (parallel/sequential tools, max-steps wrap-up, steering/follow-up queues, abort), corruption-tolerant reads and repair, `v1→v3` migration, SQLite WAL index with FTS5 search and usage summaries, and auto-titling via the small model. |
+| **Sessions** | Append-only JSONL tree with branches, fork/clone/move, portable JSON bundle import/export (with secret/path redaction), static HTML export, per-turn git-object workspace snapshots (`/undo`/`/redo` and diffs), a durable `resec-agent` turn loop (parallel/sequential tools, max-steps wrap-up, steering/follow-up queues, abort), layered system-prompt/context assembly (`static prefix` + `dynamic tail`, agent/instruction/skill/MCP gating, `resec prompt`), corruption-tolerant reads and repair, `v1→v3` migration, SQLite WAL index with FTS5 search and usage summaries, and auto-titling via the small model. |
 | **CLI** | `resec` interactive, `--print`, `--mode text\|json\|rpc\|acp\|daemon`, session resume/fork/export, model and auth management, prompt layer dump, doctor, daemon and schedule commands. |
 | **TUI & daemon** | A ported ratatui TUI and a supervisor/worker daemon are present in the tree; their OpenCode-parity phase work (P05/P06) is still pending. |
 
@@ -287,7 +287,7 @@ Contribution rules of thumb:
 
 | Phase | Remaining work |
 |---|---|
-| **P04** | System-prompt/context assembly; threshold and manual compaction with recoverable history; side questions; inbox/background runs and run coordination; `resec stats`; the P04 exit gate (golden replays for resume, fork, revert, compaction, crash recovery). |
+| **P04** | Threshold and manual compaction with recoverable history; side questions; inbox/background runs and run coordination; `resec stats`; the P04 exit gate (golden replays for resume, fork, revert, compaction, crash recovery). |
 | **P05** | Finish the daemon supervisor contract (worker-per-session, crash recovery, reattach), the OpenCode-compatible HTTP/SSE API, ACP, and headless `resec run`. |
 | **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View. |
 | **P07** | MCP manager and login, VCS/worktree integration, PTY sessions, formatters, and the plugin surface. |

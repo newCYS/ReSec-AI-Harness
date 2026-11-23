@@ -322,7 +322,7 @@ refused, never overwritten.",
     .examples(&["factory export review-sweep --out shared-review-sweep.MACHINE.md"]),
     CommandSpec::new(
         &["prompt"],
-        "prompt [--model <selector>] [--cwd <dir>] [--json]",
+        "prompt [--agent <name>] [--model <selector>] [--cwd <dir>] [--json]",
         "Print the assembled system prompt with its layer breakdown",
     )
     .description(
@@ -330,6 +330,7 @@ refused, never overwritten.",
 and prints the per-layer breakdown (cached static layers, then the dynamic tail) followed by the full prompt text.",
     )
     .options(&[
+        "--agent <name>      Assemble for a specific built-in or custom agent (default: build)",
         "--model <selector>  Preview the per-model additions (model-prompts.toml) for a selector",
         "--cwd <dir>         Assemble for this working directory (default: current)",
         "--json              Print segments and prompt as JSON",
