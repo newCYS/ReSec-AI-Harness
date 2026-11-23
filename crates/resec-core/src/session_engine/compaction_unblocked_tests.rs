@@ -40,6 +40,8 @@ struct HeldSummarizer {
     model: resec_types::ai::Model,
 }
 
+static NEXT_HELD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn held_summarizer(
     holds: usize,
     follow_ups: Vec<resec_ai::faux::FauxResponseStep>,
@@ -48,7 +50,10 @@ fn held_summarizer(
     let (release, release_rx) = std::sync::mpsc::channel();
     let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
     // The registration must be unique so concurrent tests never share a queue.
-    let api = format!("faux-held-{:?}", std::time::SystemTime::now());
+    let api = format!(
+        "faux-held-{}",
+        NEXT_HELD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
     let registration =
         resec_ai::faux::register_faux_provider(resec_ai::faux::RegisterFauxProviderOptions {
             api: Some(api),
