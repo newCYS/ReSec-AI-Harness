@@ -49,6 +49,12 @@ fn parse_args(args: &[String]) -> Result<PromptCommandArgs, String> {
     Ok(parsed)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GlobalConfigScope {
+    IncludeGlobal,
+    ProjectOnly,
+}
+
 /// Run the `prompt` command; returns the process exit code.
 pub fn run_prompt_command(args: &[String]) -> i32 {
     let parsed = match parse_args(args) {
@@ -65,7 +71,12 @@ pub fn run_prompt_command(args: &[String]) -> i32 {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
-    match assemble_context(&cwd, parsed.model.as_deref(), parsed.agent.as_deref()) {
+    match assemble_context(
+        &cwd,
+        parsed.model.as_deref(),
+        parsed.agent.as_deref(),
+        GlobalConfigScope::IncludeGlobal,
+    ) {
         Ok(assembled) => {
             for error in &assembled.warnings {
                 eprintln!("Error: {error}");
@@ -92,7 +103,7 @@ pub fn assemble_breakdown_for_test(
     cwd: &std::path::Path,
     model: Option<&str>,
 ) -> anyhow::Result<(resec_core::prompts::SystemPromptBreakdown, Vec<String>)> {
-    let assembled = assemble_context(cwd, model, None)?;
+    let assembled = assemble_context(cwd, model, None, GlobalConfigScope::ProjectOnly)?;
     Ok((assembled.breakdown, assembled.warnings))
 }
 
@@ -100,12 +111,14 @@ fn assemble_context(
     cwd: &std::path::Path,
     model: Option<&str>,
     agent: Option<&str>,
+    scope: GlobalConfigScope,
 ) -> anyhow::Result<AssembledSessionContext> {
     let agent_dir = get_agent_dir();
     let mut request = SessionContextRequest::new(cwd, agent_dir);
     request.model_selector = model.map(str::to_string);
     request.role.agent_id = agent.map(str::to_string);
     request.role.can_spawn = true;
+    request.include_global_config = matches!(scope, GlobalConfigScope::IncludeGlobal);
     assemble_session_context_sync(&request, None).map_err(anyhow::Error::from)
 }
 
@@ -151,6 +164,7 @@ mod tests {
     #[test]
     fn assembles_the_layered_prompt_for_a_directory() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         let (breakdown, errors) =
             assemble_breakdown_for_test(dir.path(), Some("mock/mock-1")).unwrap();
         assert!(errors.is_empty());
@@ -179,8 +193,15 @@ mod tests {
     #[test]
     fn assembles_agent_override_and_project_instructions() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), "CLI prompt instruction line").unwrap();
-        let assembled = assemble_context(dir.path(), None, Some("explore")).unwrap();
+        let assembled = assemble_context(
+            dir.path(),
+            None,
+            Some("explore"),
+            GlobalConfigScope::ProjectOnly,
+        )
+        .unwrap();
         assert_eq!(assembled.agent.id, "explore");
         assert!(assembled.system_prompt().contains("file search specialist"));
         assert!(assembled

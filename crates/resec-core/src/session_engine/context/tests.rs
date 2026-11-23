@@ -32,6 +32,8 @@ async fn static_prefix_is_byte_stable_and_dynamic_tail_contains_env_instructions
     let dir_b = TempDir::new().expect("tempdir b");
     let agent_dir = TempDir::new().expect("agent dir");
     let home_dir = TempDir::new().expect("home dir");
+    fs::create_dir_all(dir_a.path().join(".git")).expect("git marker a");
+    fs::create_dir_all(dir_b.path().join(".git")).expect("git marker b");
 
     write_file_str(&dir_a.path().join("AGENTS.md"), "Project A specific rule.");
     write_skill(
@@ -43,7 +45,7 @@ async fn static_prefix_is_byte_stable_and_dynamic_tail_contains_env_instructions
     // Configure an enabled generic MCP server in settings.json inside agent_dir.
     write_file_str(
         &agent_dir.path().join("settings.json"),
-        r#"{"mcpServers":{"docs-mcp":{"command":"echo","args":["docs"]}}}"#,
+        r#"{"mcpServers":{"docs-mcp":{"type":"stdio","command":"echo","args":["docs"]}}}"#,
     );
 
     let mut req_a = SessionContextRequest::new(dir_a.path(), agent_dir.path());
@@ -136,6 +138,33 @@ async fn discovers_agents_md_claude_md_and_configured_instruction_globs_without_
         ctx.instructions.documents.len() >= 4,
         "expected ancestor, glob, and session instruction documents"
     );
+
+    // Git-bounded variant with `.resec/resec.json` should behave identically.
+    let git_root = TempDir::new().expect("git root");
+    let git_nested = git_root.path().join("packages").join("core");
+    fs::create_dir_all(git_root.path().join(".git")).expect("git dir");
+    fs::create_dir_all(&git_nested).expect("git nested dir");
+    write_file_str(
+        &git_root.path().join(".resec").join("resec.json"),
+        r#"{"instructions":["docs/policy-*.md"]}"#,
+    );
+    write_file_str(
+        &git_root.path().join("docs").join("policy-sec.md"),
+        "Git bounded policy guide",
+    );
+    let mut git_req = SessionContextRequest::new(&git_nested, agent_dir.path());
+    git_req.home_dir = Some(home_dir.path().to_path_buf());
+    git_req.include_global_config = false;
+    let git_ctx = assemble_session_context(&git_req, None)
+        .await
+        .expect("git context assembled");
+    assert_eq!(
+        git_ctx
+            .system_prompt()
+            .matches("Git bounded policy guide")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -143,6 +172,7 @@ async fn agent_selection_filters_tools_skills_mcp_and_applies_agent_prompt() {
     let cwd = TempDir::new().expect("cwd");
     let agent_dir = TempDir::new().expect("agent dir");
     let home_dir = TempDir::new().expect("home dir");
+    fs::create_dir_all(cwd.path().join(".git")).expect("git marker");
 
     write_skill(
         &cwd.path().join(".resec/skills"),
@@ -156,7 +186,7 @@ async fn agent_selection_filters_tools_skills_mcp_and_applies_agent_prompt() {
     );
     write_file_str(
         &agent_dir.path().join("settings.json"),
-        r#"{"mcpServers":{"internal-mcp":{"command":"echo","args":["ok"]}}}"#,
+        r#"{"mcpServers":{"internal-mcp":{"type":"stdio","command":"echo","args":["ok"]}}}"#,
     );
     write_file_str(
         &cwd.path().join("resec.json"),
@@ -177,6 +207,19 @@ async fn agent_selection_filters_tools_skills_mcp_and_applies_agent_prompt() {
                 }
             }
         }"#,
+    );
+
+    let mut default_req = SessionContextRequest::new(cwd.path(), agent_dir.path());
+    default_req.home_dir = Some(home_dir.path().to_path_buf());
+    default_req.include_global_config = false;
+    let default_ctx = assemble_session_context(&default_req, None)
+        .await
+        .expect("default agent context assembled");
+    assert!(
+        default_ctx
+            .generic_mcp_servers
+            .contains(&"internal-mcp".to_string()),
+        "default agent should expose configured generic MCP server before auditor deny filter"
     );
 
     let mut req = SessionContextRequest::new(cwd.path(), agent_dir.path());
@@ -220,6 +263,7 @@ fn tool_guidance_and_session_environment_expose_keys_without_leaking_values() {
     let cwd = TempDir::new().expect("cwd");
     let agent_dir = TempDir::new().expect("agent dir");
     let home_dir = TempDir::new().expect("home dir");
+    fs::create_dir_all(cwd.path().join(".git")).expect("git marker");
 
     let store = SessionEnvironmentStore::new();
     let mut stored = BTreeMap::new();
@@ -275,6 +319,7 @@ fn layer_breakdown_text_and_json_render_all_segments_and_metadata() {
     let cwd = TempDir::new().expect("cwd");
     let agent_dir = TempDir::new().expect("agent dir");
     let home_dir = TempDir::new().expect("home dir");
+    fs::create_dir_all(cwd.path().join(".git")).expect("git marker");
 
     let mut req = SessionContextRequest::new(cwd.path(), agent_dir.path());
     req.home_dir = Some(home_dir.path().to_path_buf());
@@ -309,4 +354,72 @@ fn layer_breakdown_text_and_json_render_all_segments_and_metadata() {
             .is_some_and(|arr| !arr.is_empty()),
         "expected segments array in JSON breakdown"
     );
+}
+
+#[tokio::test]
+async fn invalid_global_config_falls_back_to_project_config_with_warning_while_invalid_project_errors(
+) {
+    let home_dir = TempDir::new().expect("home dir");
+    let agent_dir = TempDir::new().expect("agent dir");
+
+    // Global OpenCode config using an invalid/legacy MCP entry missing required `type`.
+    write_file_str(
+        &home_dir.path().join(".config/opencode/opencode.json"),
+        r#"{"mcp":{"legacy":{"enabled":false}}}"#,
+    );
+
+    let cwd_git = home_dir.path().join("workspace").join("repo");
+    fs::create_dir_all(cwd_git.join(".git")).expect("create .git marker");
+
+    let mut req = SessionContextRequest::new(&cwd_git, agent_dir.path());
+    req.home_dir = Some(home_dir.path().to_path_buf());
+    req.include_global_config = true;
+
+    let ctx = assemble_session_context(&req, None)
+        .await
+        .expect("invalid global config should fall back to project-only config");
+    assert!(
+        ctx.warnings
+            .iter()
+            .any(|warning| warning.contains("ignored invalid global/system config")),
+        "expected fallback warning, got {:?}",
+        ctx.warnings
+    );
+
+    // When `include_global_config` is false and cwd sits under %HOME%/%USERPROFILE% Temp without
+    // `.git`, `<home>/.opencode` must still be excluded from project ancestor discovery.
+    write_file_str(
+        &home_dir.path().join(".opencode/opencode.json"),
+        r#"{"mcp":{"legacy":{"enabled":false}}}"#,
+    );
+    let temp_proj = home_dir.path().join("AppData/Local/Temp/proj");
+    fs::create_dir_all(&temp_proj).expect("create nested temp project");
+    let mut req_no_global = SessionContextRequest::new(&temp_proj, agent_dir.path());
+    req_no_global.home_dir = Some(home_dir.path().to_path_buf());
+    req_no_global.include_global_config = false;
+
+    let ctx_no_global = assemble_session_context(&req_no_global, None)
+        .await
+        .expect("excluded home .opencode should not break non-global context");
+    assert!(
+        ctx_no_global.warnings.is_empty(),
+        "expected no warnings when global config is disabled, got {:?}",
+        ctx_no_global.warnings
+    );
+
+    // Invalid project config must still fail hard whether global config is enabled or not.
+    write_file_str(
+        &cwd_git.join("resec.json"),
+        r#"{"mcp":{"legacy":{"enabled":false}}}"#,
+    );
+    let err_with_global = assemble_session_context(&req, None)
+        .await
+        .expect_err("invalid project config must error with global enabled");
+    assert!(matches!(err_with_global, ContextError::Config { .. }));
+
+    req.include_global_config = false;
+    let err_without_global = assemble_session_context(&req, None)
+        .await
+        .expect_err("invalid project config must error with global disabled");
+    assert!(matches!(err_without_global, ContextError::Config { .. }));
 }

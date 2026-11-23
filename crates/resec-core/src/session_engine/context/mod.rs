@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use resec_config::{discover_and_load, DiscoveredConfig, DiscoveryOptions};
+use resec_config::{discover_and_load, ConfigLayerKind, DiscoveredConfig, DiscoveryOptions};
 use resec_perm::PermissionEffect;
 use resec_types::ai::PYTHON_TOOL_NAME;
 use serde_json::{json, Value};
@@ -354,9 +354,7 @@ pub async fn assemble_session_context(
 ) -> Result<AssembledSessionContext, ContextError> {
     let mut warnings = Vec::new();
     let (disc_opts, effective_home) = build_discovery_options(req);
-    let discovered = discover_and_load(&disc_opts).map_err(|err| ContextError::Config {
-        reason: err.to_string(),
-    })?;
+    let discovered = discover_context_config(req, &disc_opts, &mut warnings)?;
     for warning in &discovered.warnings {
         warnings.push(format!("{}: {}", warning.path, warning.message));
     }
@@ -374,8 +372,16 @@ pub async fn assemble_session_context(
 
     let settings = SettingsManager::create(&req.cwd, &req.agent_dir);
     let user_servers = extract_mcp_servers(&settings);
-    let (skill_overrides, mut generic_servers, _manager) =
-        McpManager::prompt_gating(user_servers, &req.agent_dir);
+    let mcp_agent_dir = req.agent_dir.clone();
+    let (skill_overrides, mut generic_servers) = tokio::task::spawn_blocking(move || {
+        let (skill_overrides, generic_servers, _manager) =
+            McpManager::prompt_gating(user_servers, &mcp_agent_dir);
+        (skill_overrides, generic_servers)
+    })
+    .await
+    .map_err(|err| ContextError::Runtime {
+        reason: err.to_string(),
+    })?;
     if !agent.is_tool_allowed("mcp") {
         generic_servers.clear();
     }
@@ -469,19 +475,55 @@ pub fn assemble_session_context_sync(
     runtime.block_on(assemble_session_context(req, env_store))
 }
 
+fn resolve_process_home_dir() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(std::env::var_os)
+        .filter(|val| !val.is_empty())
+        .map(PathBuf::from)
+}
+
 fn build_discovery_options(req: &SessionContextRequest) -> (DiscoveryOptions, Option<PathBuf>) {
-    let mut disc_opts = if req.home_dir.is_none() && req.include_global_config {
-        DiscoveryOptions::from_process_env(&req.cwd)
+    let (mut disc_opts, effective_home) = if req.include_global_config && req.home_dir.is_none() {
+        let opts = DiscoveryOptions::from_process_env(&req.cwd);
+        let home = opts.home_dir.clone().or_else(resolve_process_home_dir);
+        (opts, home)
     } else {
-        DiscoveryOptions::new(&req.cwd)
+        let mut opts = DiscoveryOptions::new(&req.cwd);
+        let home = req.home_dir.clone().or_else(resolve_process_home_dir);
+        if let Some(ref home_dir) = home {
+            opts = opts.with_home_dir(home_dir);
+        }
+        (opts, home)
     };
     disc_opts.include_system = req.include_global_config;
     disc_opts.include_global = req.include_global_config;
-    if let Some(home) = &req.home_dir {
-        disc_opts = disc_opts.with_home_dir(home);
-    }
-    let effective_home = req.home_dir.clone().or_else(|| disc_opts.home_dir.clone());
     (disc_opts, effective_home)
+}
+
+fn discover_context_config(
+    req: &SessionContextRequest,
+    disc_opts: &DiscoveryOptions,
+    warnings: &mut Vec<String>,
+) -> Result<DiscoveredConfig, ContextError> {
+    match discover_and_load(disc_opts) {
+        Ok(discovered) => Ok(discovered),
+        Err(err) if req.include_global_config => {
+            let mut project_only = disc_opts.clone();
+            project_only.include_global = false;
+            project_only.include_system = false;
+            if let Ok(fallback) = discover_and_load(&project_only) {
+                warnings.push(format!("ignored invalid global/system config: {err}"));
+                return Ok(fallback);
+            }
+            Err(ContextError::Config {
+                reason: err.to_string(),
+            })
+        }
+        Err(err) => Err(ContextError::Config {
+            reason: err.to_string(),
+        }),
+    }
 }
 
 fn resolve_agent(
@@ -541,6 +583,11 @@ async fn load_and_merge_instructions(
     let mut inst_opts = InstructionLoadOptions::from_discovered(&req.cwd, discovered)
         .with_include_global(req.include_global_config)
         .with_allow_remote_urls(req.allow_remote_instructions);
+    if discovered.roots.git_root.is_none() {
+        if let Some(fallback_root) = infer_project_root_from_layers(discovered) {
+            inst_opts = inst_opts.with_project_root(fallback_root);
+        }
+    }
     if let Some(home) = effective_home {
         inst_opts = inst_opts.with_home_dir(home);
     }
@@ -582,6 +629,23 @@ async fn load_and_merge_instructions(
     }
     warnings.extend(snapshot.warnings.iter().cloned());
     snapshot
+}
+
+fn infer_project_root_from_layers(discovered: &DiscoveredConfig) -> Option<PathBuf> {
+    discovered.layers.iter().find_map(|layer| {
+        if layer.kind != ConfigLayerKind::Project {
+            return None;
+        }
+        let dir = layer.path.as_deref()?.parent()?;
+        let is_dot_config_dir = dir
+            .file_name()
+            .is_some_and(|name| name == ".resec" || name == ".opencode");
+        if is_dot_config_dir {
+            Some(dir.parent()?.to_path_buf())
+        } else {
+            Some(dir.to_path_buf())
+        }
+    })
 }
 
 fn canonical_source_key(path: &Path) -> String {
