@@ -1,5 +1,6 @@
 //! Session entry parsing, migration, context reconstruction, and tree.
 pub mod discovery;
+pub mod fork_move;
 pub mod manager;
 pub mod manager_ext;
 pub mod revert;
