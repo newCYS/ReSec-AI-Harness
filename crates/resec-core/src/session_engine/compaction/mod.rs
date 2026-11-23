@@ -1,6 +1,18 @@
-//! Context compaction: pure decision logic — token estimation, cut
-//! points, summarization prompts. The LLM summarizer call and file-op
-//! details land with the provider integration slice.
+//! Context compaction: threshold/cut decision logic, non-destructive tool-result
+//! pruning, durable `JSONL` compaction runner with lifecycle events, and full
+//! pre-compaction history recovery.
+
+#![forbid(unsafe_code)]
+
+mod prune;
+mod recovery;
+mod runner;
+#[cfg(test)]
+mod u08_tests;
+
+pub use prune::*;
+pub use recovery::*;
+pub use runner::*;
 
 use resec_types::session::{AgentMessage, FileEntry};
 use std::fmt::Write as _;
@@ -34,6 +46,50 @@ impl Default for CompactionSettings {
             keep_recent_tokens: DEFAULT_KEEP_RECENT_TOKENS,
         }
     }
+}
+
+impl CompactionSettings {
+    /// Derives compaction settings from [`resec_config::CompactionConfig`] for a given model
+    /// `context_window`.
+    #[must_use]
+    pub fn from_config(config: &resec_config::CompactionConfig, context_window: u64) -> Self {
+        let enabled = config.auto.unwrap_or(true);
+        let keep_recent_tokens = config
+            .keep
+            .as_ref()
+            .and_then(|keep| keep.tokens)
+            .unwrap_or(DEFAULT_KEEP_RECENT_TOKENS);
+        let reserve_tokens = match config.buffer.as_ref() {
+            Some(resec_config::CompactionBuffer::Tokens(tokens)) => *tokens,
+            Some(resec_config::CompactionBuffer::Percent(raw)) => {
+                parse_percent_buffer(raw, context_window).unwrap_or(DEFAULT_RESERVE_TOKENS)
+            }
+            None => DEFAULT_RESERVE_TOKENS,
+        };
+        Self {
+            enabled,
+            reserve_tokens,
+            keep_recent_tokens,
+        }
+    }
+}
+
+fn parse_percent_buffer(raw: &str, context_window: u64) -> Option<u64> {
+    if context_window == 0 {
+        return None;
+    }
+    let trimmed = raw.trim().strip_suffix('%')?.trim();
+    let pct: f64 = trimmed.parse().ok()?;
+    if !pct.is_finite() {
+        return None;
+    }
+    let clamped = pct.clamp(0.0, 100.0);
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    Some(((context_window as f64) * (clamped / 100.0)).round() as u64)
 }
 
 /// Context tokens from usage: `totalTokens` when present, else the sum.

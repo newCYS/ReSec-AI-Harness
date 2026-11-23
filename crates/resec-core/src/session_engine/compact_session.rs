@@ -16,9 +16,8 @@ use crate::session::manager::SessionManager;
 // The bindings above re-anchor the child's `super::compaction_exec::` and
 // `super::compaction_utils::` paths.
 mod summarization;
-pub(crate) use summarization::summarizer_request_tokens;
-use summarization::{
-    estimate_summary_request_tokens, history_summary_completion_budget,
+pub(crate) use summarization::{
+    estimate_summary_request_tokens, history_summary_completion_budget, summarizer_request_tokens,
     turn_prefix_summary_completion_budget,
 };
 
@@ -60,7 +59,7 @@ pub struct CompactOptions<'a> {
 }
 
 /// The model-visible message produced by a session entry (summarizer input).
-fn message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
+pub(crate) fn message_from_entry(entry: &FileEntry) -> Option<AgentMessage> {
     match entry {
         FileEntry::Message { message, .. } => match message {
             AgentMessage::ToolResult(_) => None,
