@@ -90,6 +90,12 @@ pub(super) fn capture_snapshot(
                 path: path.to_path_buf(),
                 source,
             })?;
+            if metadata.len() > limits.max_file_bytes {
+                return Err(RevertError::Limit {
+                    limit: "max_file_bytes".to_string(),
+                    detail: key,
+                });
+            }
             let bytes = fs::read(path).map_err(|source| RevertError::Io {
                 path: path.to_path_buf(),
                 source,
@@ -330,7 +336,12 @@ pub(super) fn diff_snapshots(
 
 /// Validate and normalize a slash-separated worktree-relative path.
 pub(super) fn validate_relative_path(path: &str) -> Result<String, RevertError> {
-    if path.is_empty() || path.contains('\\') || path.contains(':') || path.starts_with('/') {
+    if path.is_empty()
+        || path.contains('\0')
+        || path.contains('\\')
+        || path.contains(':')
+        || path.starts_with('/')
+    {
         return Err(RevertError::InvalidPath {
             detail: path.to_string(),
         });
@@ -468,6 +479,15 @@ fn validate_link_target(key: &str, target: &Path) -> Result<(), RevertError> {
 }
 
 fn text_diff(path: &str, before: &[u8], after: &[u8], status: DiffStatus) -> FileDiff {
+    if before.contains(&0) || after.contains(&0) {
+        return FileDiff {
+            file: path.to_string(),
+            patch: String::new(),
+            additions: 0,
+            deletions: 0,
+            status,
+        };
+    }
     match (std::str::from_utf8(before), std::str::from_utf8(after)) {
         (Ok(before_text), Ok(after_text)) => {
             create_unified_diff(path, before_text, after_text, status)

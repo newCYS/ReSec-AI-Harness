@@ -104,7 +104,7 @@ fn capture_mutate_restore_round_trip() {
     write(&work.join("script.sh"), "#!/bin/sh\n");
     set_executable(&work.join("script.sh"));
     fs::create_dir(work.join("sub")).unwrap();
-    let has_symlink = symlink_target(&work.join("a.txt"), &work.join("link"));
+    let has_symlink = symlink_target(Path::new("a.txt"), &work.join("link"));
     let has_parent_link = symlink_target(Path::new("sub/../a.txt"), &work.join("parent_link"));
     write(&work.join(".stale.resec-revert-0000.tmp"), "junk");
 
@@ -342,4 +342,45 @@ fn restore_rejects_unsafe_paths() {
             .is_err());
         assert_eq!(read(&outside.join("secret.txt")), "outside");
     }
+    assert!(store.validate_restore_path(&work, "bad\0path.txt").is_err());
+}
+
+#[test]
+fn store_inside_worktree_rejected_without_creating_dir_and_new_snapshot_clears_redo() {
+    let worktree = tempfile::tempdir().unwrap();
+    let work = worktree.path();
+    write(&work.join("file.txt"), "one\n");
+
+    let inner_store_path = work.join("nested").join("shadow-store");
+    let inner_store = RevertStore::new(&inner_store_path);
+    assert!(matches!(
+        inner_store.capture(work),
+        Err(RevertError::StoreInsideWorktree { .. })
+    ));
+    assert!(!work.join("nested").exists());
+
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = RevertStore::new(store_dir.path().join("store"));
+    let s1 = store.capture(work).unwrap();
+    store.record_snapshot(s1.id.clone()).unwrap();
+
+    write(&work.join("file.txt"), "two\n");
+    let s2 = store.capture(work).unwrap();
+    store.record_snapshot(s2.id).unwrap();
+
+    store.undo(work).unwrap();
+    assert_eq!(store.undo_stack().unwrap().redo.len(), 1);
+
+    write(&work.join("file.txt"), "three\n");
+    let s3 = store.capture(work).unwrap();
+    let stack = store.record_snapshot(s3.id).unwrap();
+    assert!(stack.redo.is_empty());
+    assert!(matches!(store.redo(work), Err(RevertError::EmptyStack)));
+
+    // UTF-8 valid prefix + NUL byte must be classified as binary (empty patch).
+    fs::write(work.join("nul_bin.dat"), b"hello\0world").unwrap();
+    let s4 = store.capture(work).unwrap();
+    let diffs = store.diff(&s1.id, &s4.id, &[]).unwrap();
+    let nul_diff = diffs.iter().find(|d| d.file == "nul_bin.dat").unwrap();
+    assert!(nul_diff.patch.is_empty());
 }

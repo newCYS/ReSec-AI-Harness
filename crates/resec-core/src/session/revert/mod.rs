@@ -678,7 +678,8 @@ impl RevertStore {
                 })?
                 .join(&self.root)
         };
-        if absolute_root.starts_with(&worktree_root) {
+        let pre_create = resolve_nonexistent_canonical(&absolute_root)?;
+        if pre_create.starts_with(&worktree_root) {
             return Err(RevertError::StoreInsideWorktree {
                 path: self.root.clone(),
             });
@@ -718,6 +719,37 @@ impl RevertStore {
     fn write_undo_stack(&self, stack: &UndoStack) -> Result<(), RevertError> {
         write_json(&self.undo_path(), stack)
     }
+}
+
+fn resolve_nonexistent_canonical(path: &Path) -> Result<PathBuf, RevertError> {
+    let mut existing = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                existing.pop();
+            }
+            _ => existing.push(comp.as_os_str()),
+        }
+    }
+    let mut suffix = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(std::ffi::OsStr::to_os_string) else {
+            break;
+        };
+        suffix.push(name);
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut resolved = fs::canonicalize(&existing).map_err(|source| RevertError::Io {
+        path: existing,
+        source,
+    })?;
+    for segment in suffix.into_iter().rev() {
+        resolved.push(segment);
+    }
+    Ok(resolved)
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RevertError> {
