@@ -3,6 +3,8 @@
 //! (KV-cacheable prefix preserved); earlier side turns replay after the clone, tools are
 //! blocked (`before_tool_call`), a turn cap is the backstop; results never enter history.
 
+#![forbid(unsafe_code)]
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -13,13 +15,17 @@ use resec_agent::types::{
     AssistantContent, AssistantMessage, Message, StopReason, TextContent, UserContent, UserMessage,
     UserPart,
 };
+use resec_store::jsonl::{JsonlSession, JsonlStoreError};
+
+use crate::session::build_session_context;
 
 use super::provider_retry::{
     is_agent_lifecycle_failure, is_faux_provider_queue_exhausted,
     is_permanent_provider_failure_kind, provider_retry_delay, provider_stream_failure_kind,
     provider_stream_failure_retry_after_ms, provider_stream_failure_status, ProviderRetryDelay,
-    ProviderRetryPolicy,
+    ProviderRetryPolicy, DEFAULT_PROVIDER_RETRY_POLICY,
 };
+use super::session_message_to_loop;
 
 /// Sink receiving partial side-question answers while the run streams.
 /// Returning `false` requests the run to abort.
@@ -190,6 +196,7 @@ pub async fn run_side_question(
             tools: Some(parent_state.tools.clone()),
             messages: Some(messages),
         },
+        convert_to_llm: Some(super::messages::engine_convert_to_llm()),
         stream_fn: Some(stream_fn),
         before_tool_call: Some(before_tool_call),
         should_stop_after_turn: Some(should_stop_after_turn),
@@ -424,6 +431,17 @@ async fn run_attempt(
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     let result = attempt.await;
+    if !aborted {
+        while let Ok(text) = update_rx.try_recv() {
+            if !text.is_empty() && text != *answer {
+                answer.clone_from(&text);
+                if !sink(answer) {
+                    aborted = true;
+                    break;
+                }
+            }
+        }
+    }
     if aborted {
         return AttemptOutcome::Aborted;
     }
@@ -453,6 +471,206 @@ async fn assistant_turns_after(
             _ => None,
         })
         .collect()
+}
+
+/// Parsed `/btw` (or `/side`) slash-command input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BtwCommand {
+    /// Non-empty side question to answer without altering the main thread.
+    Ask(String),
+    /// `/btw` or `/side` invoked without question text.
+    MissingQuestion,
+}
+
+/// Parses a `/btw <question>` or `/side <question>` command (case-insensitive prefix).
+///
+/// Returns `None` if `input` is not a `/btw` or `/side` invocation.
+#[must_use]
+pub fn parse_btw_command(input: &str) -> Option<BtwCommand> {
+    let trimmed = input.trim();
+    let rest = trimmed.strip_prefix('/')?;
+    let split_at = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let cmd = &rest[..split_at];
+    if !cmd.eq_ignore_ascii_case("btw") && !cmd.eq_ignore_ascii_case("side") {
+        return None;
+    }
+    let question = rest[split_at..].trim();
+    if question.is_empty() {
+        Some(BtwCommand::MissingQuestion)
+    } else {
+        Some(BtwCommand::Ask(question.to_string()))
+    }
+}
+
+/// Request parameters for [`run_side_question_on_session`] and
+/// [`SideQuestionThread::ask_on_session`].
+#[derive(Clone)]
+pub struct SideQuestionRequest {
+    /// Question text wrapped in `<side_question>`.
+    pub question: String,
+    /// System prompt mirrored into the cloned side loop (keeps KV-cache prefix alignment).
+    pub system_prompt: String,
+    /// Model used to answer the side question (`Model::unknown()` triggers an error result).
+    pub model: resec_agent::types::Model,
+    /// Thinking level mirrored from the active session.
+    pub thinking_level: resec_agent::types::ThinkingLevel,
+    /// Tool definitions mirrored into the cloned loop for KV-cache prefix parity
+    /// (execution stays blocked by `before_tool_call`).
+    pub tools: Vec<Arc<dyn resec_agent::types::AgentTool>>,
+    /// Retry policy applied to transient provider stream errors.
+    pub retry_policy: ProviderRetryPolicy,
+    /// Prior completed side-question turns replayed after the cloned session context.
+    pub previous_turns: Vec<SideQuestionTurn>,
+}
+
+impl SideQuestionRequest {
+    /// Constructs a side-question request with empty system prompt/tools and default retry policy.
+    #[must_use]
+    pub fn new(question: impl Into<String>, model: resec_agent::types::Model) -> Self {
+        Self {
+            question: question.into(),
+            system_prompt: String::new(),
+            model,
+            thinking_level: resec_agent::types::ThinkingLevel::Off,
+            tools: Vec::new(),
+            retry_policy: DEFAULT_PROVIDER_RETRY_POLICY,
+            previous_turns: Vec::new(),
+        }
+    }
+}
+
+/// Runs a side question against a read-only snapshot of `session`'s active branch.
+///
+/// Validates branch integrity, reconstructs post-compaction active context via
+/// [`build_session_context`], and delegates to [`run_side_question`] on an ephemeral agent.
+/// Never mutates `session`'s in-memory entries, `leaf_id`, or backing `JSONL` file.
+///
+/// # Errors
+///
+/// Returns [`JsonlStoreError`] if `session`'s active branch cannot be traversed.
+pub async fn run_side_question_on_session(
+    session: &JsonlSession,
+    request: &SideQuestionRequest,
+    stream_fn: resec_agent::stream::StreamFn,
+    signal: &AbortSignal,
+    sink: &SideQuestionSink,
+) -> Result<SideQuestionResult, JsonlStoreError> {
+    let _ = session.active_branch()?;
+    let context = build_session_context(session.entries(), session.leaf_id());
+    let messages: Vec<resec_agent::types::AgentMessage> = context
+        .messages
+        .iter()
+        .filter_map(session_message_to_loop)
+        .collect();
+    let ephemeral_parent = Arc::new(Agent::new(AgentOptions {
+        initial_state: AgentInitialState {
+            system_prompt: (!request.system_prompt.is_empty())
+                .then(|| request.system_prompt.clone()),
+            model: Some(request.model.clone()),
+            thinking_level: Some(request.thinking_level),
+            tools: Some(request.tools.clone()),
+            messages: Some(messages),
+        },
+        ..Default::default()
+    }));
+    Ok(run_side_question(
+        &ephemeral_parent,
+        stream_fn,
+        &request.question,
+        &request.previous_turns,
+        &request.retry_policy,
+        signal,
+        sink,
+    )
+    .await)
+}
+
+/// Ephemeral multi-turn `/btw` conversation history kept outside durable session storage.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SideQuestionThread {
+    turns: Vec<SideQuestionTurn>,
+}
+
+impl SideQuestionThread {
+    /// Creates an empty [`SideQuestionThread`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns completed side-question turns recorded in this thread.
+    #[must_use]
+    pub fn turns(&self) -> &[SideQuestionTurn] {
+        &self.turns
+    }
+
+    /// Returns `true` when no completed side turns have been recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.turns.is_empty()
+    }
+
+    /// Clears all ephemeral side turns.
+    pub fn clear(&mut self) {
+        self.turns.clear();
+    }
+
+    /// Runs `question` on `parent`, replaying prior completed turns and recording the new
+    /// turn only if the run finishes with [`SideQuestionStatus::Complete`].
+    pub async fn ask_on_agent(
+        &mut self,
+        parent: &Arc<Agent>,
+        stream_fn: resec_agent::stream::StreamFn,
+        question: &str,
+        retry_policy: &ProviderRetryPolicy,
+        signal: &AbortSignal,
+        sink: &SideQuestionSink,
+    ) -> SideQuestionResult {
+        let result = run_side_question(
+            parent,
+            stream_fn,
+            question,
+            &self.turns,
+            retry_policy,
+            signal,
+            sink,
+        )
+        .await;
+        if result.status == SideQuestionStatus::Complete {
+            self.turns.push(SideQuestionTurn {
+                question: question.to_string(),
+                answer: result.answer.clone(),
+            });
+        }
+        result
+    }
+
+    /// Runs `request` on `session` with `self.turns` as prior side context, recording the
+    /// new turn only if the run finishes with [`SideQuestionStatus::Complete`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JsonlStoreError`] if `session`'s active branch cannot be traversed.
+    pub async fn ask_on_session(
+        &mut self,
+        session: &JsonlSession,
+        request: &SideQuestionRequest,
+        stream_fn: resec_agent::stream::StreamFn,
+        signal: &AbortSignal,
+        sink: &SideQuestionSink,
+    ) -> Result<SideQuestionResult, JsonlStoreError> {
+        let mut seeded = request.clone();
+        seeded.previous_turns.clone_from(&self.turns);
+        let result =
+            run_side_question_on_session(session, &seeded, stream_fn, signal, sink).await?;
+        if result.status == SideQuestionStatus::Complete {
+            self.turns.push(SideQuestionTurn {
+                question: request.question.clone(),
+                answer: result.answer.clone(),
+            });
+        }
+        Ok(result)
+    }
 }
 
 #[cfg(test)]
@@ -757,5 +975,380 @@ mod tests {
             result.error_message.as_deref(),
             Some("Select a model before asking a side question")
         );
+    }
+
+    #[test]
+    fn parses_btw_and_side_slash_commands_strictly() {
+        assert_eq!(
+            parse_btw_command("/btw what changed in main?"),
+            Some(BtwCommand::Ask("what changed in main?".to_string()))
+        );
+        assert_eq!(
+            parse_btw_command("  /BTW\n  why is X failing?  "),
+            Some(BtwCommand::Ask("why is X failing?".to_string()))
+        );
+        assert_eq!(
+            parse_btw_command("/side check status"),
+            Some(BtwCommand::Ask("check status".to_string()))
+        );
+        assert_eq!(parse_btw_command("/btw"), Some(BtwCommand::MissingQuestion));
+        assert_eq!(
+            parse_btw_command("  /SIDE   "),
+            Some(BtwCommand::MissingQuestion)
+        );
+        assert_eq!(parse_btw_command("/btwx foo"), None);
+        assert_eq!(parse_btw_command("/sidebar"), None);
+        assert_eq!(parse_btw_command("btw hello"), None);
+        assert_eq!(parse_btw_command(""), None);
+    }
+
+    #[tokio::test]
+    async fn runs_side_question_on_jsonl_session_without_mutating_file_or_leaf() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("side-sess.jsonl");
+        let mut session = JsonlSession::create(
+            &path,
+            resec_store::jsonl::NewSessionParams {
+                id: Some("side-sess".to_string()),
+                cwd: dir.path().display().to_string(),
+                timestamp: Some("2025-01-01T00:00:00.000Z".to_string()),
+                parent_session: None,
+                rlm_depth: None,
+                git: None,
+            },
+            resec_store::jsonl::FsyncPolicy::Always,
+        )
+        .expect("create session");
+
+        let user_entry = |text: &str, ts: u64| {
+            resec_types::session::AgentMessage::User(resec_types::ai::UserMessage {
+                content: resec_types::ai::UserContent::Text(text.to_string()),
+                timestamp: ts,
+                rest: resec_types::JsonMap::new(),
+            })
+        };
+        let asst_entry = |text: &str, ts: u64| {
+            resec_types::session::AgentMessage::Assistant(resec_types::ai::AssistantMessage {
+                content: vec![resec_types::ai::AssistantContentBlock::Text(
+                    resec_types::ai::TextContent {
+                        text: text.to_string(),
+                        text_signature: None,
+                        rest: resec_types::JsonMap::new(),
+                    },
+                )],
+                api: "openai-completions".to_string(),
+                provider: "test".to_string(),
+                model: "m".to_string(),
+                response_model: None,
+                response_id: None,
+                diagnostics: None,
+                usage: resec_types::ai::Usage::default(),
+                stop_reason: resec_types::ai::StopReason::Stop,
+                stop_reason_raw: None,
+                error_message: None,
+                timestamp: ts,
+                rest: resec_types::JsonMap::new(),
+            })
+        };
+
+        let _u1 = session
+            .append_message(user_entry("pre-compaction secret fact", 1_000))
+            .expect("u1");
+        let _a1 = session
+            .append_message(asst_entry("pre-compaction old reply", 2_000))
+            .expect("a1");
+        let u2 = session
+            .append_message(user_entry("kept turn alpha", 3_000))
+            .expect("u2");
+        let _a2 = session
+            .append_message(asst_entry("kept turn beta", 4_000))
+            .expect("a2");
+        session
+            .append_compaction(resec_types::session::CompactionEntry {
+                summary: "Compacted milestone summary ZZZ".to_string(),
+                first_kept_entry_id: u2,
+                tokens_before: 500,
+                ..Default::default()
+            })
+            .expect("compact");
+        session
+            .append_message(user_entry("post-compaction latest user", 5_000))
+            .expect("u3");
+
+        let disk_before = std::fs::read(&path).expect("read initial jsonl");
+        let len_before = session.entries().len();
+        let leaf_before = session.leaf_id().map(str::to_string);
+
+        let provider = Arc::new(ScriptedProvider::new(test_model()));
+        provider.push_text_turn("side session answer");
+
+        let mut req = SideQuestionRequest::new("what was compacted?", test_model());
+        req.system_prompt = "Session System Prompt".to_string();
+
+        let deltas = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let deltas_ref = Arc::clone(&deltas);
+        let sink: SideQuestionSink = Arc::new(move |chunk| {
+            deltas_ref.lock().unwrap().push(chunk.to_string());
+            true
+        });
+
+        let result = run_side_question_on_session(
+            &session,
+            &req,
+            provider.stream_fn(),
+            &AbortSignal::never(),
+            &sink,
+        )
+        .await
+        .expect("session side question succeeds");
+
+        assert_eq!(result.status, SideQuestionStatus::Complete);
+        assert_eq!(result.answer, "side session answer");
+        assert!(
+            !deltas.lock().unwrap().is_empty(),
+            "sink should observe streamed answer chunks"
+        );
+
+        let ctx = context_text(&provider);
+        assert!(ctx.contains("Compacted milestone summary ZZZ"));
+        assert!(ctx.contains("kept turn alpha"));
+        assert!(ctx.contains("post-compaction latest user"));
+        assert!(ctx.contains("what was compacted?"));
+        assert!(
+            !ctx.contains("pre-compaction secret fact"),
+            "compacted-out pre-boundary messages stay out of active context"
+        );
+
+        assert_eq!(std::fs::read(&path).expect("read after"), disk_before);
+        assert_eq!(session.entries().len(), len_before);
+        assert_eq!(session.leaf_id().map(str::to_string), leaf_before);
+    }
+
+    #[tokio::test]
+    async fn side_question_thread_replays_completed_turns_and_ignores_failed_or_cancelled_turns() {
+        let provider = Arc::new(ScriptedProvider::new(test_model()));
+        provider.push_text_turn("answer one");
+        provider.push_stream_failure_turn("", "boom");
+        provider.push_text_turn("answer two");
+
+        let parent = parent_agent(&provider);
+        let mut thread = SideQuestionThread::new();
+        assert!(thread.is_empty());
+
+        let sink: SideQuestionSink = Arc::new(|_| true);
+        let r1 = thread
+            .ask_on_agent(
+                &parent,
+                provider.stream_fn(),
+                "first side q",
+                &fast_retry_policy(),
+                &AbortSignal::never(),
+                &sink,
+            )
+            .await;
+        assert_eq!(r1.status, SideQuestionStatus::Complete);
+        assert_eq!(thread.turns().len(), 1);
+
+        // Cancelled turn must not enter thread history.
+        let aborted = AbortController::new();
+        aborted.abort();
+        let r_cancel = thread
+            .ask_on_agent(
+                &parent,
+                provider.stream_fn(),
+                "cancelled q",
+                &fast_retry_policy(),
+                &aborted.signal(),
+                &sink,
+            )
+            .await;
+        assert_eq!(r_cancel.status, SideQuestionStatus::Cancelled);
+        assert_eq!(thread.turns().len(), 1);
+
+        // Errored turn (missing model) must not enter thread history.
+        let no_model_parent = Arc::new(Agent::new(AgentOptions::default()));
+        let r_err = thread
+            .ask_on_agent(
+                &no_model_parent,
+                provider.stream_fn(),
+                "failed q",
+                &fast_retry_policy(),
+                &AbortSignal::never(),
+                &sink,
+            )
+            .await;
+        assert_eq!(r_err.status, SideQuestionStatus::Error);
+        assert_eq!(thread.turns().len(), 1);
+
+        // Second completed turn replays only turn 1, not cancelled/failed questions.
+        let r2 = thread
+            .ask_on_agent(
+                &parent,
+                provider.stream_fn(),
+                "second side q",
+                &fast_retry_policy(),
+                &AbortSignal::never(),
+                &sink,
+            )
+            .await;
+        assert_eq!(r2.status, SideQuestionStatus::Complete);
+        assert_eq!(r2.answer, "answer two");
+        assert_eq!(thread.turns().len(), 2);
+
+        let second_call = serde_json::to_string(&provider.calls()[1]).unwrap();
+        assert!(second_call.contains("first side q"));
+        assert!(second_call.contains("answer one"));
+        assert!(second_call.contains("second side q"));
+        assert!(!second_call.contains("cancelled q"));
+        assert!(!second_call.contains("failed q"));
+
+        thread.clear();
+        assert!(thread.is_empty());
+    }
+
+    #[tokio::test]
+    async fn side_question_runs_concurrently_while_parent_agent_is_busy_without_altering_main_thread(
+    ) {
+        let main_provider = Arc::new(ScriptedProvider::new(test_model()));
+        main_provider.push_stalled_turn("main work in progress");
+
+        let side_provider = Arc::new(ScriptedProvider::new(test_model()));
+        side_provider.push_text_turn("concurrent btw answer");
+
+        let parent = parent_agent(&main_provider);
+        let initial_parent_len = parent.state().await.messages.len();
+
+        let main_agent = Arc::clone(&parent);
+        let main_handle = tokio::spawn(async move {
+            let _ = main_agent
+                .prompt(resec_agent::agent::AgentPromptInput::text(
+                    "long running task",
+                ))
+                .await;
+            main_agent.wait_for_idle().await;
+        });
+
+        // Wait briefly until parent enters its active streaming turn.
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while main_provider.calls().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("parent turn started");
+        assert!(parent.state().await.is_streaming);
+
+        // Ask side question concurrently using parent's cloned snapshot and separate stream fn.
+        let sink: SideQuestionSink = Arc::new(|_| true);
+        let side_result = run_side_question(
+            &parent,
+            side_provider.stream_fn(),
+            "status right now?",
+            &[],
+            &fast_retry_policy(),
+            &AbortSignal::never(),
+            &sink,
+        )
+        .await;
+        assert_eq!(side_result.status, SideQuestionStatus::Complete);
+        assert_eq!(side_result.answer, "concurrent btw answer");
+        assert!(
+            parent.state().await.is_streaming,
+            "parent turn remains active until it finishes or aborts"
+        );
+
+        parent.abort();
+        main_handle.await.expect("main handle settled");
+
+        let serialized_parent = serde_json::to_string(&parent.state().await.messages).unwrap();
+        assert!(parent.state().await.messages.len() >= initial_parent_len);
+        assert!(!serialized_parent.contains("<side_question>"));
+        assert!(!serialized_parent.contains("concurrent btw answer"));
+    }
+
+    #[tokio::test]
+    async fn side_question_on_session_blocks_tools_and_keeps_system_prompt_prefix() {
+        let session = JsonlSession::in_memory(resec_store::jsonl::NewSessionParams {
+            id: Some("tool-block".to_string()),
+            cwd: ".".to_string(),
+            timestamp: Some("2025-01-01T00:00:00.000Z".to_string()),
+            parent_session: None,
+            rlm_depth: None,
+            git: None,
+        })
+        .expect("in memory session");
+
+        let provider = Arc::new(ScriptedProvider::new(test_model()));
+        provider.push_tool_call_turn(None, vec![("call-x", "echo", serde_json::json!({}))]);
+        provider.push_text_turn("answered cleanly without tool");
+
+        let executed = Arc::new(AtomicBool::new(false));
+        let tool = bridge_tool(flag_tool(Arc::clone(&executed)));
+
+        let mut req = SideQuestionRequest::new("use echo?", test_model());
+        req.system_prompt = "KV_CACHE_PREFIX_SYSTEM_PROMPT".to_string();
+        req.tools = vec![tool];
+
+        let mut thread = SideQuestionThread::new();
+        let sink: SideQuestionSink = Arc::new(|_| true);
+        let res = thread
+            .ask_on_session(
+                &session,
+                &req,
+                provider.stream_fn(),
+                &AbortSignal::never(),
+                &sink,
+            )
+            .await
+            .expect("session side question completes");
+
+        assert_eq!(res.status, SideQuestionStatus::Complete);
+        assert_eq!(res.answer, "answered cleanly without tool");
+        assert!(!executed.load(Ordering::SeqCst));
+        assert_eq!(thread.turns().len(), 1);
+        let ctx = context_text(&provider);
+        assert!(ctx.contains("KV_CACHE_PREFIX_SYSTEM_PROMPT"));
+    }
+
+    #[tokio::test]
+    async fn side_question_on_session_handles_missing_model_without_mutating_session() {
+        let mut session = JsonlSession::in_memory(resec_store::jsonl::NewSessionParams {
+            id: Some("missing-model".to_string()),
+            cwd: ".".to_string(),
+            timestamp: Some("2025-01-01T00:00:00.000Z".to_string()),
+            parent_session: None,
+            rlm_depth: None,
+            git: None,
+        })
+        .expect("in memory session");
+        session
+            .append_message(resec_types::session::AgentMessage::User(
+                resec_types::ai::UserMessage {
+                    content: resec_types::ai::UserContent::Text("hello".to_string()),
+                    timestamp: 1_000,
+                    rest: resec_types::JsonMap::new(),
+                },
+            ))
+            .expect("append user");
+
+        let provider = Arc::new(ScriptedProvider::new(test_model()));
+        let req = SideQuestionRequest::new("hello?", resec_agent::types::Model::unknown());
+        let sink: SideQuestionSink = Arc::new(|_| true);
+        let res = run_side_question_on_session(
+            &session,
+            &req,
+            provider.stream_fn(),
+            &AbortSignal::never(),
+            &sink,
+        )
+        .await
+        .expect("returns SideQuestionResult cleanly");
+
+        assert_eq!(res.status, SideQuestionStatus::Error);
+        assert_eq!(
+            res.error_message.as_deref(),
+            Some("Select a model before asking a side question")
+        );
+        assert_eq!(session.entries().len(), 1);
     }
 }
