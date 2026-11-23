@@ -59,6 +59,9 @@ const PRESERVED_METADATA_KEYS: &[&str] = &[
     "id",
     "parentId",
     "parentSession",
+    "targetId",
+    "fromId",
+    "firstKeptEntryId",
     "role",
     "timestamp",
     "version",
@@ -278,7 +281,7 @@ pub fn fork_session_at_message(
     req: &ForkRequest,
     index: Option<&mut SessionIndex>,
 ) -> Result<ForkResult, ForkMoveError> {
-    if req.dest_path.exists() {
+    if path_occupied(&req.dest_path) {
         return Err(ForkMoveError::DestinationExists {
             path: req.dest_path.clone(),
         });
@@ -327,14 +330,14 @@ pub fn move_session(
         .unwrap_or(&req.source_path)
         .to_path_buf();
     let relocating = !paths_refer_to_same_file(&req.source_path, &final_path);
-    if relocating && final_path.exists() {
+    if relocating && path_occupied(&final_path) {
         return Err(ForkMoveError::DestinationExists { path: final_path });
     }
 
     let mut header = source.header().clone();
     let mut entries = source.entries().to_vec();
     let previous_cwd = header.cwd.clone();
-    let cwd_changed = previous_cwd != new_cwd;
+    let cwd_changed = cwd_differs(&previous_cwd, &new_cwd);
     header.cwd.clone_from(&new_cwd);
 
     if let Some(git) = &req.git {
@@ -461,7 +464,7 @@ pub fn import_session_bundle(
             reason: "bundle entries must not contain a header record".to_string(),
         });
     }
-    if req.dest_path.exists() {
+    if path_occupied(&req.dest_path) {
         return Err(ForkMoveError::DestinationExists {
             path: req.dest_path.clone(),
         });
@@ -473,10 +476,10 @@ pub fn import_session_bundle(
 
     if let Some(target_cwd) = &req.target_cwd {
         let new_cwd = normalize_directory(target_cwd)?;
-        if header.cwd != new_cwd {
-            header.cwd = new_cwd;
+        if cwd_differs(&header.cwd, &new_cwd) {
             header.git = None;
         }
+        header.cwd = new_cwd;
     }
 
     let id_exists = match index.as_ref() {
@@ -552,9 +555,15 @@ pub fn export_session_html(
     let report = read_jsonl_tolerant(session_path)?;
     let mut header = report.header;
     let mut entries = report.entries;
-    if opts.sanitize == SanitizeMode::RedactSecretsAndPaths {
+    let system_prompt = if opts.sanitize == SanitizeMode::RedactSecretsAndPaths {
+        let cwd_variants = collect_cwd_variants(&header.cwd);
         redact_session(&mut header, &mut entries)?;
-    }
+        opts.system_prompt
+            .as_deref()
+            .map(|prompt| redact_text(prompt, &cwd_variants))
+    } else {
+        opts.system_prompt.clone()
+    };
 
     let leaf_id = SessionTreeIndex::build(&entries).default_leaf(&entries);
     let header_value = serde_json::to_value(FileEntry::Header { header })?;
@@ -566,7 +575,7 @@ pub fn export_session_html(
         header: header_value,
         entries: entry_values,
         leaf_id,
-        system_prompt: opts.system_prompt.clone(),
+        system_prompt,
         tools: None,
         rendered_tools: None,
     };
@@ -575,14 +584,15 @@ pub fn export_session_html(
         .output_path
         .as_deref()
         .map(|path| {
+            let path_str = path.to_str().ok_or_else(|| ForkMoveError::HtmlExport {
+                reason: format!("output path is not valid UTF-8: {}", path.display()),
+            })?;
             if let Some(parent) = path.parent() {
                 if !parent.as_os_str().is_empty() {
                     fs::create_dir_all(parent)?;
                 }
             }
-            path.to_str().ok_or_else(|| ForkMoveError::HtmlExport {
-                reason: format!("output path is not valid UTF-8: {}", path.display()),
-            })
+            Ok::<_, ForkMoveError>(path_str)
         })
         .transpose()?;
 
@@ -646,9 +656,21 @@ fn normalize_cwd_string(raw: &str) -> String {
     trimmed.to_string()
 }
 
+fn path_occupied(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn cwd_differs(previous_cwd: &str, normalized_new_cwd: &str) -> bool {
+    normalize_cwd_string(&strip_windows_verbatim_prefix(Path::new(previous_cwd)))
+        != normalized_new_cwd
+}
+
 fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
+    }
+    if fs::symlink_metadata(right).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return false;
     }
     match (fs::canonicalize(left), fs::canonicalize(right)) {
         (Ok(left_canon), Ok(right_canon)) => left_canon == right_canon,
@@ -796,18 +818,25 @@ fn redact_secrets(input: &str) -> String {
         } else {
             input[..idx].chars().next_back()
         };
-        let at_boundary = prev.is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_'));
+        let at_boundary =
+            prev.is_none_or(|ch| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')));
 
-        if at_boundary && starts_with_ignore_ascii_case(rest, "bearer ") {
-            let after_bearer = &rest[7..];
-            let token_len = after_bearer
-                .find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ';'))
-                .unwrap_or(after_bearer.len());
-            if token_len > 0 {
-                out.push_str(&rest[..7]);
-                out.push_str("[REDACTED]");
-                idx += 7 + token_len;
-                continue;
+        if at_boundary && (rest.starts_with("Bearer") || rest.starts_with("BEARER")) {
+            let ws_len = rest[6..]
+                .bytes()
+                .take_while(|&b| b == b' ' || b == b'\t')
+                .count();
+            if ws_len > 0 {
+                let after_bearer = &rest[6 + ws_len..];
+                let token_len = after_bearer
+                    .find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ';'))
+                    .unwrap_or(after_bearer.len());
+                if token_len > 0 {
+                    out.push_str(&rest[..6 + ws_len]);
+                    out.push_str("[REDACTED]");
+                    idx += 6 + ws_len + token_len;
+                    continue;
+                }
             }
         }
 
@@ -836,12 +865,6 @@ fn redact_secrets(input: &str) -> String {
     }
 
     out
-}
-
-fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn matching_secret_prefix(text: &str) -> Option<usize> {

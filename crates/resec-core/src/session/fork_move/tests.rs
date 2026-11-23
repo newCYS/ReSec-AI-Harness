@@ -271,6 +271,12 @@ fn move_session_relocates_file_and_handles_same_path_and_invalid_targets() {
     .expect("same-path move works in place");
     assert_eq!(in_place_explicit.final_path, source_path);
     assert!(source_path.exists());
+    let (reopened_same_cwd, _) =
+        JsonlSession::open(&source_path, FsyncPolicy::Never).expect("reopen after same-dir move");
+    assert!(
+        reopened_same_cwd.header().git.is_some(),
+        "normalized-equal cwd must preserve existing git metadata"
+    );
 
     // Relocating to a brand-new path deletes source_path and updates SessionIndex source_path.
     let relocated_path = temp.path().join("nested").join("moved.jsonl");
@@ -412,7 +418,7 @@ fn sanitize_redacts_secrets_and_workspace_paths_without_corrupting_structure() {
     fs::create_dir_all(&workspace).expect("ws");
     let slash_flipped = workspace.to_string_lossy().replace('\\', "/");
     let body = format!(
-        "open {}/main.rs and {}\\lib.rs using sk-test-1234 ghp_test1234 AIzaTest1234 AKIA1234TEST Bearer tok-test-123 and keep task-runner safe",
+        "open {}/main.rs and {}\\lib.rs using sk-test-1234 ghp_test1234 AIzaTest1234 AKIA1234TEST Bearer tok-test-123 Bearer  tok-test-456 with bearer of bad news, foo-sk-bar, and task-runner safe",
         workspace.display(),
         slash_flipped,
     );
@@ -433,6 +439,7 @@ fn sanitize_redacts_secrets_and_workspace_paths_without_corrupting_structure() {
         "AIzaTest1234",
         "AKIA1234TEST",
         "tok-test-123",
+        "tok-test-456",
     ] {
         assert!(
             !serialized.contains(secret),
@@ -447,10 +454,12 @@ fn sanitize_redacts_secrets_and_workspace_paths_without_corrupting_structure() {
         serialized.contains("<workspace>"),
         "expected workspace placeholder"
     );
-    assert!(
-        serialized.contains("task-runner"),
-        "non-secret hyphenated word starting with `sk-` substring must remain intact"
-    );
+    for safe_phrase in ["task-runner", "foo-sk-bar", "bearer of bad news"] {
+        assert!(
+            serialized.contains(safe_phrase),
+            "non-secret prose `{safe_phrase}` must remain intact: {serialized}"
+        );
+    }
 
     // Structural fields (`id`, `parentId`, `role`) must remain valid for JSONL/session roundtrip.
     let imported = import_session_bundle(
@@ -489,7 +498,10 @@ fn html_export_embeds_base64_session_data_and_honors_sanitization() {
             theme_name: None,
             agent_dir,
             sanitize: SanitizeMode::RedactSecretsAndPaths,
-            system_prompt: Some("system prompt block".to_string()),
+            system_prompt: Some(format!(
+                "Workspace root: {}; token: sk-test-prompt99",
+                workspace.display()
+            )),
         },
     )
     .expect("html export succeeds");
@@ -497,6 +509,7 @@ fn html_export_embeds_base64_session_data_and_honors_sanitization() {
 
     let html = fs::read_to_string(&html_out).expect("read exported html");
     assert!(!html.contains("sk-test-9999"));
+    assert!(!html.contains("sk-test-prompt99"));
     assert!(!html.contains("tok-test-999"));
     assert!(!html.contains(workspace.to_string_lossy().as_ref()));
 
@@ -514,9 +527,24 @@ fn html_export_embeds_base64_session_data_and_honors_sanitization() {
         decoded["header"]["cwd"],
         Value::String("<workspace>".to_string())
     );
-    assert_eq!(
-        decoded["systemPrompt"],
-        Value::String("system prompt block".to_string())
+    let system_prompt = decoded["systemPrompt"]
+        .as_str()
+        .expect("systemPrompt string present");
+    assert!(
+        system_prompt.contains("<workspace>"),
+        "expected workspace redaction in systemPrompt: {system_prompt}"
+    );
+    assert!(
+        system_prompt.contains("[REDACTED]"),
+        "expected secret redaction in systemPrompt: {system_prompt}"
+    );
+    assert!(
+        !system_prompt.contains("sk-test-prompt99"),
+        "secret leaked in systemPrompt: {system_prompt}"
+    );
+    assert!(
+        !system_prompt.contains(workspace.to_string_lossy().as_ref()),
+        "workspace path leaked in systemPrompt: {system_prompt}"
     );
     assert!(decoded["leafId"].as_str().is_some());
     assert_eq!(decoded["entries"].as_array().map(Vec::len), Some(5));
