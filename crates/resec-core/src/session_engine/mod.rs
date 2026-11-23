@@ -44,6 +44,7 @@ pub mod slash_commands;
 pub mod state_restore_notice;
 pub mod telemetry;
 pub mod tool_bridge;
+pub mod turn;
 pub mod turn_boundary;
 
 mod admission;
@@ -432,7 +433,7 @@ async fn persist_event(
 }
 
 /// Custom rows persist as session custom messages.
-fn loop_message_to_session(message: &AgentMessage) -> Option<SessionAgentMessage> {
+pub(crate) fn loop_message_to_session(message: &AgentMessage) -> Option<SessionAgentMessage> {
     match message {
         AgentMessage::Standard(inner) => {
             serde_json::from_value(serde_json::to_value(inner).ok()?).ok()
@@ -443,7 +444,10 @@ fn loop_message_to_session(message: &AgentMessage) -> Option<SessionAgentMessage
 
 /// Text first, images after, so a queued message matches a directly
 /// admitted one token for token.
-fn user_prompt_message(text: &str, images: &[resec_agent::types::ImageContent]) -> AgentMessage {
+pub(crate) fn user_prompt_message(
+    text: &str,
+    images: &[resec_agent::types::ImageContent],
+) -> AgentMessage {
     let mut parts = vec![resec_agent::types::UserPart::Text(
         resec_agent::types::TextContent {
             text: text.to_string(),
@@ -475,7 +479,7 @@ pub(crate) fn rebuilt_loop_messages(rebuilt: Vec<SessionAgentMessage>) -> Vec<Ag
         .collect()
 }
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_millis() as u64)
