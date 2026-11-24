@@ -424,7 +424,11 @@ impl AgentRoster {
 fn canonical_roster_path(path: &str) -> String {
     Path::new(path).canonicalize().map_or_else(
         |_| path.to_string(),
-        |canonical| canonical.to_string_lossy().to_string(),
+        |canonical| {
+            crate::lease::strip_windows_verbatim_prefix(canonical)
+                .to_string_lossy()
+                .to_string()
+        },
     )
 }
 

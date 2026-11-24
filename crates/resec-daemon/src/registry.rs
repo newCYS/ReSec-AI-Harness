@@ -382,7 +382,11 @@ pub(crate) fn canonical_session_file_string(session_file: &str) -> String {
         .canonicalize()
         .map_or_else(
             |_| session_file.to_string(),
-            |path| path.to_string_lossy().to_string(),
+            |path| {
+                crate::lease::strip_windows_verbatim_prefix(path)
+                    .to_string_lossy()
+                    .to_string()
+            },
         )
 }
 

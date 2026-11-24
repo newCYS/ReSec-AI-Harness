@@ -601,7 +601,7 @@ pub(crate) mod tests {
         assert_eq!(candidate.agent_id, "/live/root.jsonl#sub-9");
         assert_eq!(
             candidate.child_file,
-            child.canonicalize().unwrap().to_string_lossy().to_string()
+            canonical_session_path(&child).to_string_lossy().to_string()
         );
 
         // An unreadable child file: dirname fallback plus seededCwd.

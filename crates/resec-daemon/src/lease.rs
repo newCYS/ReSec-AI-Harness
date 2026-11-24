@@ -69,13 +69,58 @@ impl SessionAlreadyActiveError {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
+}
+
+#[must_use]
 pub fn canonical_session_path(path: &Path) -> PathBuf {
-    match path.canonicalize() {
-        Ok(canonical) => canonical,
-        Err(_) => match path.parent().map(std::path::Path::canonicalize) {
-            Some(Ok(parent)) => parent.join(path.file_name().unwrap_or_default()),
-            _ => path.to_path_buf(),
-        },
+    if let Ok(canonical) = path.canonicalize() {
+        return strip_windows_verbatim_prefix(canonical);
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else if path.has_root() {
+        // On Windows, rooted paths without a drive prefix (e.g. `/live/root.jsonl`
+        // in unit tests) have `has_root() == true` and `is_absolute() == false`;
+        // preserve them verbatim instead of joining with `current_dir()`.
+        return path.to_path_buf();
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        return path.to_path_buf();
+    };
+    let mut missing_tail = Vec::new();
+    let mut cursor = abs.as_path();
+    loop {
+        if let Ok(canonical) = cursor.canonicalize() {
+            let mut base = strip_windows_verbatim_prefix(canonical);
+            for part in missing_tail.into_iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+        let Some(name) = cursor.file_name() else {
+            return strip_windows_verbatim_prefix(abs);
+        };
+        missing_tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            return strip_windows_verbatim_prefix(abs);
+        };
+        cursor = parent;
     }
 }
 
@@ -579,12 +624,38 @@ mod tests {
     #[test]
     fn process_start_id_reflects_the_platform_ladder() {
         // Linux answers from /proc (`proc:`); macOS/BSD answer
-        // `ps:<lstart>` - the same ladder TS `getProcessStartId` walks.
+        // `ps:<lstart>`; Windows answers `win:<ticks>` (`GetProcessTimes`).
         let start = get_process_start_id(std::process::id());
         assert!(start.is_some());
         let id = start.unwrap();
-        assert!(id.starts_with("proc:") || id.starts_with("ps:"));
+        #[cfg(windows)]
+        assert!(id.starts_with("win:"), "expected win: prefix, got {id}");
+        #[cfg(unix)]
+        assert!(
+            id.starts_with("proc:") || id.starts_with("ps:"),
+            "expected proc: or ps: prefix, got {id}"
+        );
         assert!(get_process_start_id(0).is_none());
+    }
+
+    #[test]
+    fn canonical_session_path_stable_before_and_after_nested_creation_and_append() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("sessions").join("s.jsonl");
+        let before = canonical_session_path(&path);
+        let lease = acquire_runtime_session_lease(&path, dir.path()).unwrap();
+
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"cwd\":\".\"}\n",
+        )
+        .unwrap();
+
+        assert_eq!(canonical_session_path(&path), before);
+        lease
+            .append(&path, b"{\"type\":\"custom\",\"customType\":\"t\"}\n")
+            .expect("lease append must succeed after nested directory creation");
     }
 
     #[test]

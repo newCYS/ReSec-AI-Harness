@@ -69,7 +69,11 @@ struct ReuseCandidates {
 fn canonical_opening_key(path: &Path) -> String {
     path.canonicalize().map_or_else(
         |_| path.to_string_lossy().to_string(),
-        |canonical| canonical.to_string_lossy().to_string(),
+        |canonical| {
+            crate::lease::strip_windows_verbatim_prefix(canonical)
+                .to_string_lossy()
+                .to_string()
+        },
     )
 }
 

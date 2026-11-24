@@ -471,9 +471,12 @@ mod tests {
         assert_eq!(row["runtimeKind"], "subagent");
         assert_eq!(row["rlmChildId"], "sub-7");
         assert_eq!(row["rlmParentNodeId"], "sub-7");
+        let expected_parent = canonical_session_path(&parent)
+            .to_string_lossy()
+            .to_string();
         assert_eq!(
             row["parentSessionPath"].as_str(),
-            Some(parent.canonicalize().unwrap().to_string_lossy().as_ref())
+            Some(expected_parent.as_str())
         );
         assert_eq!(row["parentActiveSessionId"], "act-9");
         assert_eq!(row["lifecycle"], "live");

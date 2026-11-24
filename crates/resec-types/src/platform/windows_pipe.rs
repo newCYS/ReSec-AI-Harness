@@ -25,12 +25,13 @@ const BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// error instead of hanging the caller.
 const BUSY_RETRY_DEADLINE: Duration = Duration::from_secs(10);
 
-/// A listening named-pipe endpoint. One instance waits for the next client at all times; `accept`
-/// connects that instance and has already created its replacement, so the pipe name stays
-/// connectable - the named-pipe equivalent of a backlog.
+/// A listening named-pipe endpoint. Exactly one unconnected pipe instance waits for the next
+/// client at a time inside `pending`; once it connects, `accept` creates its replacement before
+/// returning. Keeping a single waiting instance prevents Windows from routing incoming clients to
+/// an unawaited spare instance and keeps `accept` cancel-safe across `timeout`/`select!`.
 pub(crate) struct NamedPipeListener {
     name: String,
-    /// The instance currently listening for the next client.
+    /// The single instance currently listening for the next client.
     pending: AsyncMutex<Option<NamedPipeServer>>,
 }
 
@@ -48,17 +49,21 @@ impl NamedPipeListener {
         })
     }
 
-    /// Hand the next client a connected server instance. The next instance is created before
-    /// waiting, so a creation failure surfaces first; two instances listen while this call waits,
-    /// keeping clients off the busy path.
+    /// Wait for the next client on the single waiting instance, then create its replacement before
+    /// returning. Holding `pending` across `connect().await` keeps the waiting instance intact if
+    /// `accept` is cancelled, and `connect()`'s `ERROR_PIPE_BUSY` retry covers the brief window
+    /// while the replacement instance is created.
     pub(crate) async fn accept(&self) -> io::Result<NamedPipeServer> {
         let mut pending = self.pending.lock().await;
+        pending
+            .as_ref()
+            .expect("a listening instance is always kept ready")
+            .connect()
+            .await?;
         let next = ServerOptions::new().create(&self.name)?;
-        let server = pending
+        Ok(pending
             .replace(next)
-            .expect("a listening instance is always kept ready");
-        server.connect().await?;
-        Ok(server)
+            .expect("a listening instance is always kept ready"))
     }
 }
 
@@ -304,5 +309,61 @@ mod tests {
         let error = connect_blocking(&path).expect_err("no listener owns this pipe name");
         // The CLI maps NotFound to Node's `connect ENOENT <path>` error text.
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[tokio::test]
+    async fn accept_is_cancel_safe_and_serves_sequential_clients() {
+        let path = test_pipe("cancel-safety");
+        let listener = bind_transport(&path).await.expect("bind");
+
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err(),
+            "accept with no client must time out"
+        );
+
+        let connect_one = {
+            let path = path.clone();
+            tokio::spawn(async move { connect_transport(&path).await.expect("connect 1") })
+        };
+        let server_one = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .expect("accept 1 within timeout")
+            .expect("accept 1");
+        let client_one = connect_one.await.expect("join 1");
+        let (mut cr1, mut cw1) = client_one.split();
+        let (mut sr1, mut sw1) = server_one.split();
+        sw1.write_all(b"one!").await.expect("write 1");
+        let mut buf = [0u8; 4];
+        cr1.read_exact(&mut buf).await.expect("read 1");
+        assert_eq!(&buf, b"one!");
+        cw1.write_all(b"ack1").await.expect("cw 1");
+        sr1.read_exact(&mut buf).await.expect("sr 1");
+        assert_eq!(&buf, b"ack1");
+
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err(),
+            "second cancelled accept must leave pipe listening"
+        );
+
+        for expected in [b"two!", b"tri!"] {
+            let path = path.clone();
+            let client_task =
+                tokio::spawn(async move { connect_transport(&path).await.expect("connect next") });
+            let server = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .expect("accept next within timeout")
+                .expect("accept next");
+            let client = client_task.await.expect("join next");
+            let (mut cr, _cw) = client.split();
+            let (_sr, mut sw) = server.split();
+            sw.write_all(expected).await.expect("write next");
+            let mut got = [0u8; 4];
+            cr.read_exact(&mut got).await.expect("read next");
+            assert_eq!(&got, expected);
+        }
     }
 }
