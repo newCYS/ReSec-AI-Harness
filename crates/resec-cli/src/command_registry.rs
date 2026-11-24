@@ -335,6 +335,32 @@ and prints the per-layer breakdown (cached static layers, then the dynamic tail)
         "--cwd <dir>         Assemble for this working directory (default: current)",
         "--json              Print segments and prompt as JSON",
     ]),
+    CommandSpec::new(
+        &["stats"],
+        "stats [--days <n>] [--since <time>] [--until <time>] [--project [name|path]] [--json]",
+        "Show aggregated token, cost, model, tool, and project usage across sessions",
+    )
+    .description(
+        "Synchronizes the SQLite session index from JSONL session files and summarizes \
+         session counts, token/cache metrics, costs, model shares, tool usage, and per-project totals.",
+    )
+    .options(&[
+        "--days <n>             Restrict to the last <n> UTC days (0 = today)",
+        "--since <time>         Inclusive lower time bound (ISO date/time, date, or HH:MM UTC)",
+        "--until <time>         Inclusive upper time bound",
+        "--project [selector]   Restrict to one project by id, path, or name (bare = cwd)",
+        "--models [n]           Show top <n> models (bare = all, 0 = hide)",
+        "--tools [n]            Show top <n> tools (bare = all, 0 = hide)",
+        "--projects [n]         Show top <n> projects (bare = all, 0 = hide)",
+        "--session-dir <dir>    Read session JSONL files from <dir>",
+        "--index <path>         Use an explicit SQLite session index path",
+        "--rebuild              Rebuild the index from scratch before aggregating",
+        "--json                 Print structured statistics as JSON",
+    ])
+    .examples(&[
+        "stats --days 7",
+        "stats --project . --models 5 --json",
+    ]),
 ];
 
 /// Command names that once existed and now print removal guidance.

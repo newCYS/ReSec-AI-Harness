@@ -502,3 +502,62 @@ fn remove_session_prunes_empty_projects_and_search_rows() {
     assert!(idx.list_projects().unwrap().is_empty());
     assert!(search(&idx, "beta").is_empty());
 }
+
+#[test]
+fn detailed_usage_aggregates_tools_projects_days_median_and_resolves_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    build_fixture(dir.path());
+    let mut idx = SessionIndex::in_memory().unwrap();
+    idx.sync_dir(dir.path()).unwrap();
+
+    // Unfiltered detailed usage across a (0.03), b (0.025), c (0.001) on 2 UTC days
+    // (day 0 = 1970-01-01 timestamps 900_000..3_000_000; b's compaction entry uses header date 2026-01-01).
+    let all = idx.detailed_usage(&UsageFilter::default()).unwrap();
+    assert_eq!(all.summary.session_count, 3);
+    assert_eq!(all.user_message_count, 3);
+    assert_eq!(all.assistant_message_count, 3);
+    assert_eq!(all.active_days, 2);
+    assert_eq!(all.earliest_ms, Some(900_000));
+    assert!(all.latest_ms.unwrap() >= 3_000_000);
+    // Sorted session costs: [0.001, 0.025, 0.03] -> median 0.025 (odd count).
+    assert!(approx(all.median_session_cost_usd, 0.025));
+    assert_eq!(
+        all.by_tool,
+        vec![ToolUsageRow {
+            tool_name: "read".to_string(),
+            call_count: 1
+        }]
+    );
+    assert_eq!(all.by_project.len(), 2);
+    assert_eq!(all.by_project[0].project_name, "alpha");
+    assert_eq!(all.by_project[0].session_count, 2);
+    assert_eq!(all.by_project[1].project_name, "beta");
+
+    // Resolve project by worktree path, name, id, and unmatched selector.
+    let alpha_id = idx
+        .resolve_project_id("/work/alpha/")
+        .unwrap()
+        .expect("resolve normalized path");
+    assert_eq!(
+        idx.resolve_project_id("alpha").unwrap().as_deref(),
+        Some(alpha_id.as_str())
+    );
+    assert_eq!(
+        idx.resolve_project_id(&alpha_id).unwrap().as_deref(),
+        Some(alpha_id.as_str())
+    );
+    assert_eq!(idx.resolve_project_id("nonexistent").unwrap(), None);
+    assert_eq!(idx.resolve_project_id("   ").unwrap(), None);
+
+    // Filtered to alpha (2 sessions: 0.025 and 0.03 -> even median 0.0275).
+    let alpha = idx
+        .detailed_usage(&UsageFilter {
+            project_id: Some(alpha_id),
+            since_ms: None,
+            until_ms: None,
+        })
+        .unwrap();
+    assert_eq!(alpha.summary.session_count, 2);
+    assert!(approx(alpha.median_session_cost_usd, 0.0275));
+    assert_eq!(alpha.by_project.len(), 1);
+}

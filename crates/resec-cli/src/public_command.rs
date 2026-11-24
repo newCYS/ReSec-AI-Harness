@@ -181,6 +181,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         "auth" => handled_with_exit(crate::auth_command::run_auth_command(&rest)),
         "session" => rewrite_nested_command("session", "export", "--export", &rest),
         "prompt" => handled_with_exit(crate::prompt_command::run_prompt_command(&rest)),
+        "stats" => handled_with_exit(crate::stats_command::run_stats_command(&rest)),
         "factory" => handled_with_exit(crate::factory_command::run_factory_command(&rest)),
         "config" => {
             if !rest.is_empty() {

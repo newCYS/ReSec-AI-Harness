@@ -9,12 +9,13 @@ pub mod projector;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use resec_types::session::SessionStateStatus;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::jsonl::JsonlStoreError;
@@ -233,6 +234,74 @@ pub struct UsageSummary {
     pub total_cost_usd: f64,
     /// Breakdown by `(provider, model)`, highest cost first.
     pub by_model: Vec<ModelUsageRow>,
+}
+
+/// Usage aggregated for one invoked tool name across assistant messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolUsageRow {
+    /// Tool identifier as recorded on tool calls.
+    pub tool_name: String,
+    /// Total number of tool calls recorded for this tool.
+    pub call_count: u64,
+}
+
+/// Usage aggregated per project across matching message rows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectUsageRow {
+    /// Project identifier.
+    pub project_id: String,
+    /// Short project name.
+    pub project_name: String,
+    /// Normalized workspace worktree path.
+    pub worktree: String,
+    /// Distinct sessions with matching messages in this project.
+    pub session_count: u64,
+    /// Matching message rows in this project.
+    pub message_count: u64,
+    /// Assistant tool calls in this project.
+    pub tool_call_count: u64,
+    /// Total tokens consumed across matching rows in this project.
+    pub total_tokens: u64,
+    /// Total cost (`USD`) across matching rows in this project.
+    pub total_cost_usd: f64,
+}
+
+/// Rich usage breakdown over indexed sessions matching a [`UsageFilter`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DetailedUsageStats {
+    /// Core token, cost, session, message, and per-model summary.
+    pub summary: UsageSummary,
+    /// Matching user/bash message rows.
+    pub user_message_count: u64,
+    /// Matching assistant message rows.
+    pub assistant_message_count: u64,
+    /// Distinct `UTC` calendar days with at least one matching timestamped message.
+    pub active_days: u64,
+    /// Earliest non-zero matching message timestamp (Unix ms).
+    pub earliest_ms: Option<u64>,
+    /// Latest non-zero matching message timestamp (Unix ms).
+    pub latest_ms: Option<u64>,
+    /// Median cost (`USD`) across sessions with matching message rows (`0.0` when empty).
+    pub median_session_cost_usd: f64,
+    /// Tool call counts aggregated across matching assistant turns, highest count first.
+    pub by_tool: Vec<ToolUsageRow>,
+    /// Per-project breakdown across matching rows, highest cost first.
+    pub by_project: Vec<ProjectUsageRow>,
+}
+
+const USAGE_WHERE: &str = "FROM session_messages m JOIN sessions s ON s.id = m.session_id \
+    WHERE (?1 IS NULL OR s.project_id = ?1) \
+      AND (?2 IS NULL OR m.timestamp_ms >= ?2) \
+      AND (?3 IS NULL OR m.timestamp_ms <= ?3)";
+
+struct DetailedCounts {
+    user_message_count: u64,
+    assistant_message_count: u64,
+    active_days: u64,
+    earliest_ms: Option<u64>,
+    latest_ms: Option<u64>,
 }
 
 /// Counters reported by [`SessionIndex::sync_dir`] and [`SessionIndex::rebuild_from_dir`].
@@ -594,10 +663,6 @@ impl SessionIndex {
     ///
     /// Returns `SQLite` errors.
     pub fn usage_summary(&self, filter: &UsageFilter) -> Result<UsageSummary, IndexError> {
-        const WHERE: &str = "FROM session_messages m JOIN sessions s ON s.id = m.session_id \
-            WHERE (?1 IS NULL OR s.project_id = ?1) \
-              AND (?2 IS NULL OR m.timestamp_ms >= ?2) \
-              AND (?3 IS NULL OR m.timestamp_ms <= ?3)";
         let since = filter.since_ms.map(to_i64);
         let until = filter.until_ms.map(to_i64);
 
@@ -605,7 +670,7 @@ impl SessionIndex {
             "SELECT COUNT(DISTINCT m.session_id), COUNT(*), COALESCE(SUM(m.tool_call_count), 0), \
                     COALESCE(SUM(m.input_tokens), 0), COALESCE(SUM(m.output_tokens), 0), \
                     COALESCE(SUM(m.cache_read_tokens), 0), COALESCE(SUM(m.cache_write_tokens), 0), \
-                    COALESCE(SUM(m.total_tokens), 0), COALESCE(SUM(m.cost_usd), 0.0) {WHERE}"
+                    COALESCE(SUM(m.total_tokens), 0), COALESCE(SUM(m.cost_usd), 0.0) {USAGE_WHERE}"
         );
         let mut summary =
             self.conn
@@ -628,7 +693,7 @@ impl SessionIndex {
             "SELECT m.provider, m.model, COUNT(*), COALESCE(SUM(m.input_tokens), 0), \
                     COALESCE(SUM(m.output_tokens), 0), COALESCE(SUM(m.cache_read_tokens), 0), \
                     COALESCE(SUM(m.cache_write_tokens), 0), COALESCE(SUM(m.total_tokens), 0), \
-                    COALESCE(SUM(m.cost_usd), 0.0) {WHERE} \
+                    COALESCE(SUM(m.cost_usd), 0.0) {USAGE_WHERE} \
                AND (m.provider IS NOT NULL OR m.model IS NOT NULL) \
              GROUP BY m.provider, m.model ORDER BY 9 DESC, 1 ASC, 2 ASC"
         );
@@ -648,6 +713,225 @@ impl SessionIndex {
         })?;
         summary.by_model = rows.collect::<Result<Vec<_>, _>>()?;
         Ok(summary)
+    }
+
+    /// Resolves a project selector (`id`, workspace path, or project `name`) to its stored
+    /// `project_id`, returning `None` when no indexed project matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SQLite` errors.
+    pub fn resolve_project_id(&self, selector: &str) -> Result<Option<String>, IndexError> {
+        let trimmed = selector.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+
+        if let Some(id) = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE id = ?1 LIMIT 1",
+                [trimmed],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+
+        let mut candidates = Vec::new();
+        let direct_norm = projector::normalize_worktree(trimmed);
+        candidates.push(direct_norm.clone());
+        if let Ok(canonical) = fs::canonicalize(trimmed) {
+            let raw = canonical.to_string_lossy().replace('\\', "/");
+            let stripped = raw.strip_prefix("//?/UNC/").map_or_else(
+                || raw.strip_prefix("//?/").unwrap_or(&raw).to_string(),
+                |s| format!("//{s}"),
+            );
+            let canon_norm = projector::normalize_worktree(&stripped);
+            if canon_norm != direct_norm {
+                candidates.push(canon_norm);
+            }
+        }
+
+        for candidate in candidates {
+            let derived = projector::derive_project_id(&candidate);
+            if let Some(id) = self
+                .conn
+                .query_row(
+                    "SELECT id FROM projects WHERE worktree = ?1 OR id = ?2 LIMIT 1",
+                    params![candidate, derived],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            {
+                return Ok(Some(id));
+            }
+        }
+
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE name = ?1 ORDER BY updated_at_ms DESC, id ASC LIMIT 1",
+                [trimmed],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    /// Computes detailed usage statistics (message roles, active `UTC` days, median session
+    /// cost, per-tool call counts, and per-project totals) matching `filter`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SQLite` errors.
+    pub fn detailed_usage(&self, filter: &UsageFilter) -> Result<DetailedUsageStats, IndexError> {
+        let summary = self.usage_summary(filter)?;
+        let since = filter.since_ms.map(to_i64);
+        let until = filter.until_ms.map(to_i64);
+
+        let counts = self.query_detailed_counts(filter.project_id.as_deref(), since, until)?;
+        let median_session_cost_usd =
+            self.query_median_session_cost(filter.project_id.as_deref(), since, until)?;
+        let by_tool = self.query_tool_usage(filter.project_id.as_deref(), since, until)?;
+        let by_project = self.query_project_usage(filter.project_id.as_deref(), since, until)?;
+
+        Ok(DetailedUsageStats {
+            summary,
+            user_message_count: counts.user_message_count,
+            assistant_message_count: counts.assistant_message_count,
+            active_days: counts.active_days,
+            earliest_ms: counts.earliest_ms,
+            latest_ms: counts.latest_ms,
+            median_session_cost_usd,
+            by_tool,
+            by_project,
+        })
+    }
+
+    fn query_detailed_counts(
+        &self,
+        project_id: Option<&str>,
+        since: Option<i64>,
+        until: Option<i64>,
+    ) -> Result<DetailedCounts, IndexError> {
+        let sql = format!(
+            "SELECT COALESCE(SUM(CASE WHEN m.role IN ('user', 'bash') THEN 1 ELSE 0 END), 0), \
+                    COALESCE(SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END), 0), \
+                    COUNT(DISTINCT CASE WHEN m.timestamp_ms > 0 THEN m.timestamp_ms / 86400000 END), \
+                    MIN(NULLIF(m.timestamp_ms, 0)), \
+                    MAX(NULLIF(m.timestamp_ms, 0)) \
+             {USAGE_WHERE}"
+        );
+        let row = self
+            .conn
+            .query_row(&sql, params![project_id, since, until], |r| {
+                Ok(DetailedCounts {
+                    user_message_count: col_u64(r, 0)?,
+                    assistant_message_count: col_u64(r, 1)?,
+                    active_days: col_u64(r, 2)?,
+                    earliest_ms: r
+                        .get::<_, Option<i64>>(3)?
+                        .and_then(|v| u64::try_from(v).ok()),
+                    latest_ms: r
+                        .get::<_, Option<i64>>(4)?
+                        .and_then(|v| u64::try_from(v).ok()),
+                })
+            })?;
+        Ok(row)
+    }
+
+    fn query_median_session_cost(
+        &self,
+        project_id: Option<&str>,
+        since: Option<i64>,
+        until: Option<i64>,
+    ) -> Result<f64, IndexError> {
+        let sql = format!(
+            "SELECT COALESCE(SUM(m.cost_usd), 0.0) {USAGE_WHERE} \
+             GROUP BY m.session_id ORDER BY 1 ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![project_id, since, until], |r| r.get::<_, f64>(0))?;
+        let costs: Vec<f64> = rows.collect::<Result<Vec<_>, _>>()?;
+        if costs.is_empty() {
+            return Ok(0.0);
+        }
+        let mid = costs.len() / 2;
+        if costs.len().is_multiple_of(2) {
+            Ok(f64::midpoint(costs[mid - 1], costs[mid]))
+        } else {
+            Ok(costs[mid])
+        }
+    }
+
+    fn query_tool_usage(
+        &self,
+        project_id: Option<&str>,
+        since: Option<i64>,
+        until: Option<i64>,
+    ) -> Result<Vec<ToolUsageRow>, IndexError> {
+        let sql = format!(
+            "SELECT m.tool_names {USAGE_WHERE} \
+               AND m.role = 'assistant' \
+               AND m.tool_names != ''"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![project_id, since, until], |r| r.get::<_, String>(0))?;
+        let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+        for row_res in rows {
+            let names = row_res?;
+            for name in names.split_ascii_whitespace() {
+                *counts.entry(name.to_string()).or_insert(0) += 1;
+            }
+        }
+        let mut by_tool: Vec<ToolUsageRow> = counts
+            .into_iter()
+            .map(|(tool_name, call_count)| ToolUsageRow {
+                tool_name,
+                call_count,
+            })
+            .collect();
+        by_tool.sort_by(|a, b| {
+            b.call_count
+                .cmp(&a.call_count)
+                .then_with(|| a.tool_name.cmp(&b.tool_name))
+        });
+        Ok(by_tool)
+    }
+
+    fn query_project_usage(
+        &self,
+        project_id: Option<&str>,
+        since: Option<i64>,
+        until: Option<i64>,
+    ) -> Result<Vec<ProjectUsageRow>, IndexError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, p.worktree, COUNT(DISTINCT m.session_id), COUNT(*), \
+                    COALESCE(SUM(m.tool_call_count), 0), COALESCE(SUM(m.total_tokens), 0), \
+                    COALESCE(SUM(m.cost_usd), 0.0) \
+             FROM session_messages m \
+             JOIN sessions s ON s.id = m.session_id \
+             JOIN projects p ON p.id = s.project_id \
+             WHERE (?1 IS NULL OR s.project_id = ?1) \
+               AND (?2 IS NULL OR m.timestamp_ms >= ?2) \
+               AND (?3 IS NULL OR m.timestamp_ms <= ?3) \
+             GROUP BY p.id \
+             ORDER BY 8 DESC, 7 DESC, p.id ASC",
+        )?;
+        let rows = stmt.query_map(params![project_id, since, until], |r| {
+            Ok(ProjectUsageRow {
+                project_id: r.get(0)?,
+                project_name: r.get(1)?,
+                worktree: r.get(2)?,
+                session_count: col_u64(r, 3)?,
+                message_count: col_u64(r, 4)?,
+                tool_call_count: col_u64(r, 5)?,
+                total_tokens: col_u64(r, 6)?,
+                total_cost_usd: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }
 
