@@ -361,6 +361,17 @@ and prints the per-layer breakdown (cached static layers, then the dynamic tail)
         "stats --days 7",
         "stats --project . --models 5 --json",
     ]),
+    CommandSpec::new(
+        &["serve"],
+        "serve [--port <port>] [--hostname <host>] [--cors <origin>]",
+        "Start an OpenCode-compatible HTTP/SSE server",
+    )
+    .options(&[
+        "-p, --port <port>  TCP port to listen on (default: 4096)",
+        "--hostname <host>  Host address to bind (default: 127.0.0.1)",
+        "--cors <origin>    Allow an additional CORS origin (repeatable)",
+        "--no-daemon        Do not auto-start the background daemon",
+    ]),
 ];
 
 /// Command names that once existed and now print removal guidance.

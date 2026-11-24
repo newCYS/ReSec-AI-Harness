@@ -1,0 +1,84 @@
+//! `OpenAPI` 3.1 document served at `GET /doc`.
+
+use serde_json::{json, Value};
+
+/// Build the `OpenAPI` 3.1 specification describing the `resec-server` HTTP/SSE surface.
+#[must_use]
+pub(crate) fn openapi_document(version: &str) -> Value {
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "ReSec AI Server API",
+            "version": version,
+            "description": "OpenCode-compatible HTTP and Server-Sent Events API for ReSec AI."
+        },
+        "components": {
+            "securitySchemes": {
+                "basicAuth": {
+                    "type": "http",
+                    "scheme": "basic"
+                }
+            }
+        },
+        "paths": {
+            "/global/health": {
+                "get": { "summary": "Server health and daemon connection status" }
+            },
+            "/doc": {
+                "get": { "summary": "OpenAPI 3.1 document" }
+            },
+            "/path": {
+                "get": { "summary": "Configured workspace, agent, and session directories" }
+            },
+            "/project/current": {
+                "get": { "summary": "Current workspace project descriptor" }
+            },
+            "/config": {
+                "get": { "summary": "Effective configuration (with secrets redacted)" }
+            },
+            "/config/providers": {
+                "get": { "summary": "Configured providers and models" }
+            },
+            "/provider": {
+                "get": { "summary": "Configured providers and available models" }
+            },
+            "/agent": {
+                "get": { "summary": "Configured agents" }
+            },
+            "/session": {
+                "get": { "summary": "List active (or all) sessions" },
+                "post": { "summary": "Create a new session" }
+            },
+            "/session/status": {
+                "get": { "summary": "Live busy/idle status for active sessions" }
+            },
+            "/session/{id}": {
+                "get": { "summary": "Get session summary" },
+                "patch": { "summary": "Rename session" },
+                "delete": { "summary": "Stop/delete session" }
+            },
+            "/session/{id}/message": {
+                "get": { "summary": "List session messages" },
+                "post": { "summary": "Send prompt and wait for assistant response" }
+            },
+            "/session/{id}/prompt_async": {
+                "post": { "summary": "Submit asynchronous prompt (204 No Content)" }
+            },
+            "/session/{id}/abort": {
+                "post": { "summary": "Abort an in-flight turn" }
+            },
+            "/session/{id}/fork": {
+                "post": { "summary": "Fork a session at a message entry" }
+            },
+            "/session/{id}/diff": {
+                "get": { "summary": "Session workspace file diffs" }
+            },
+            "/event": {
+                "get": { "summary": "Server-Sent Events stream for workspace events" }
+            },
+            "/global/event": {
+                "get": { "summary": "Server-Sent Events stream wrapped with directory envelope" }
+            }
+        }
+    })
+}

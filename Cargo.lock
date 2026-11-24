@@ -1819,10 +1819,12 @@ dependencies = [
  "futures",
  "libc",
  "nix 0.29.0",
+ "reqwest",
  "resec-agent",
  "resec-ai",
  "resec-core",
  "resec-daemon",
+ "resec-server",
  "resec-telemetry",
  "resec-tui",
  "resec-types",
@@ -1969,6 +1971,33 @@ dependencies = [
  "thiserror",
  "tracing",
  "windows",
+]
+
+[[package]]
+name = "resec-server"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bytes",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httparse",
+ "reqwest",
+ "resec-config",
+ "resec-core",
+ "resec-daemon",
+ "resec-store",
+ "resec-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid",
 ]
 
 [[package]]

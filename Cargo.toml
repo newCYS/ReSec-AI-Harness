@@ -9,6 +9,7 @@ members = [
     "crates/resec-testkit",
     "crates/resec-core",
     "crates/resec-daemon",
+    "crates/resec-server",
     "crates/resec-sandbox",
     "crates/resec-perm",
     "crates/resec-config",
@@ -49,6 +50,7 @@ resec-perm = { path = "crates/resec-perm" }
 resec-config = { path = "crates/resec-config" }
 resec-store = { path = "crates/resec-store" }
 resec-tools = { path = "crates/resec-tools" }
+resec-server = { path = "crates/resec-server" }
 rusqlite = { version = "0.35", features = ["bundled"] }
 schemars = { version = "1.0", features = ["preserve_order"] }
 process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-group", "job-object", "kill-on-drop", "creation-flags"] }

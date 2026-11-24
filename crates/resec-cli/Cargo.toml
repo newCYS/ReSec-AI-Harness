@@ -11,6 +11,7 @@ resec-core = { path = "../resec-core" }
 resec-ai = { path = "../resec-ai" }
 resec-agent = { path = "../resec-agent" }
 resec-daemon = { path = "../resec-daemon" }
+resec-server = { path = "../resec-server" }
 resec-tui = { path = "../resec-tui" }
 resec-telemetry = { path = "../resec-telemetry" }
 uuid = { version = "1", features = ["v4", "v7"] }
@@ -44,6 +45,7 @@ url = "2"
 # `test-util` (tokio time pause) is test-only: the goal backoff-wake tests
 # drive the 10s/20s windows through the paused clock.
 tokio = { workspace = true, features = ["test-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 [lints.clippy]
 # resec-cli keeps its OWN lints table (not `workspace = true`): the
