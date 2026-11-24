@@ -281,13 +281,12 @@ Contribution rules of thumb:
 | **P01** | Provider-agnostic model layer, auth, catalog, usage | Complete |
 | **P02** | OpenCode-parity toolset and sandboxed process runner | Complete |
 | **P03** | Config, agents, commands, instructions, permissions | Complete |
-| **P04** | Sessions, storage, revert/fork, compaction | **In progress** |
+| **P04** | Sessions, storage, revert/fork, compaction | Complete |
 
 ### What remains
 
 | Phase | Remaining work |
 |---|---|
-| **P04** | The P04 exit gate (golden replays for resume, fork, revert, compaction, crash recovery). |
 | **P05** | Finish the daemon supervisor contract (worker-per-session, crash recovery, reattach), the OpenCode-compatible HTTP/SSE API, ACP, and headless `resec run`. |
 | **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View. |
 | **P07** | MCP manager and login, VCS/worktree integration, PTY sessions, formatters, and the plugin surface. |
@@ -302,9 +301,8 @@ Contribution rules of thumb:
 | **P16** | Product-grade OS sandboxes and structural verifier isolation (reward-hack resistance). |
 | **P17** | Benchmark tasksets, gold/no-op validation, parity diffs, hillclimbing, and the release pipeline. |
 
-Phases P05–P17 are sequenced; P04 must finish before the session-dependent phases can be
-verified end to end. The roadmap is deliberately honest: code that exists in the ported chassis
-is not counted as complete until its phase verifier passes.
+Phases P05–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
+chassis is not counted as complete until its phase verifier passes.
 
 ---
 
