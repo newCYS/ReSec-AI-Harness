@@ -479,8 +479,7 @@ impl Supervisor {
         // Detached and window-hidden, the TS worker spawn (`spawnHidden`, `{ detached: true }`):
         // the worker leaves the supervisor's console group and shows no fresh console.
         resec_core::platform::process::set_new_process_group(command.as_std_mut());
-        let child = command
-            .spawn()
+        let child = resec_types::platform::with_non_inheritable_stdio(|| command.spawn())
             .with_context(|| format!("spawn session worker {}", resident.worker_id))?;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

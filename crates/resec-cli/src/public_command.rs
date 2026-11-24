@@ -183,6 +183,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         "prompt" => handled_with_exit(crate::prompt_command::run_prompt_command(&rest)),
         "stats" => handled_with_exit(crate::stats_command::run_stats_command(&rest)),
         "serve" => handled_with_exit(crate::serve_command::run_serve_command(&rest)),
+        "acp" => rewrite_acp_command(&rest),
         "factory" => handled_with_exit(crate::factory_command::run_factory_command(&rest)),
         "config" => {
             if !rest.is_empty() {
@@ -805,6 +806,23 @@ fn has_conflicting_attach_option(args: &[String]) -> bool {
     })
 }
 
+fn rewrite_acp_command(args: &[String]) -> PublicCommandResult {
+    for arg in args {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--mode" || arg.starts_with("--mode=") {
+            return fail(
+                format!("--mode cannot be combined with \"{APP_NAME} acp\"."),
+                Some(format!("Run \"{APP_NAME} help acp\" for usage.")),
+            );
+        }
+    }
+    let mut rewritten = vec!["--mode".to_string(), "acp".to_string()];
+    rewritten.extend(args.iter().cloned());
+    continue_with(rewritten)
+}
+
 fn rewrite_nested_command(
     parent: &str,
     subcommand: &str,
@@ -1111,5 +1129,71 @@ mod update_options_tests {
         // A missing value fails.
         assert!(parse(&["--archive"]).is_none());
         assert!(parse(&["--archive", "--source"]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod acp_dispatch_tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn rewrites_bare_acp_to_mode_acp() {
+        let result = handle_public_command(&args(&["acp"]));
+        assert!(!result.handled);
+        assert_eq!(result.exit_code, None);
+        assert_eq!(result.args, args(&["--mode", "acp"]));
+    }
+
+    #[test]
+    fn rewrites_acp_with_session_and_cwd_flags() {
+        let result = handle_public_command(&args(&["acp", "--cwd", "/repo", "--no-session"]));
+        assert!(!result.handled);
+        assert_eq!(result.exit_code, None);
+        assert_eq!(
+            result.args,
+            args(&["--mode", "acp", "--cwd", "/repo", "--no-session"])
+        );
+    }
+
+    #[test]
+    fn rotates_leading_global_flags_before_acp() {
+        let result = handle_public_command(&args(&["--cwd", "/repo", "acp", "--no-session"]));
+        assert!(!result.handled);
+        assert_eq!(result.exit_code, None);
+        assert_eq!(
+            result.args,
+            args(&["--mode", "acp", "--no-session", "--cwd", "/repo"])
+        );
+    }
+
+    #[test]
+    fn rejects_mode_flag_combined_with_acp() {
+        for conflict in [vec!["acp", "--mode", "json"], vec!["acp", "--mode=rpc"]] {
+            let result = handle_public_command(&args(&conflict));
+            assert!(result.handled, "{conflict:?}");
+            assert_eq!(result.exit_code, Some(1), "{conflict:?}");
+        }
+    }
+
+    #[test]
+    fn serves_acp_help_and_leaves_mode_acp_unchanged() {
+        for help_args in [vec!["acp", "--help"], vec!["help", "acp"]] {
+            let result = handle_public_command(&args(&help_args));
+            assert!(result.handled, "{help_args:?}");
+            assert_eq!(result.exit_code, None, "{help_args:?}");
+        }
+        let passthrough = handle_public_command(&args(&["--mode", "acp", "--no-session"]));
+        assert!(!passthrough.handled);
+        assert_eq!(passthrough.args, args(&["--mode", "acp", "--no-session"]));
+        assert!(format_top_level_help().contains("acp"));
+        let help = format_command_help(&["acp"]).expect("acp command spec");
+        assert!(help.contains("Agent Client Protocol"), "{help}");
     }
 }

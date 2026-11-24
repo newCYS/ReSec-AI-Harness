@@ -372,6 +372,30 @@ and prints the per-layer breakdown (cached static layers, then the dynamic tail)
         "--cors <origin>    Allow an additional CORS origin (repeatable)",
         "--no-daemon        Do not auto-start the background daemon",
     ]),
+    CommandSpec::new(
+        &["acp"],
+        "acp [options]",
+        "Start an Agent Client Protocol (ACP) stdio server",
+    )
+    .description(
+        "Serves JSON-RPC 2.0 ACP frames over stdin/stdout backed by a daemon session \
+         (equivalent to `resec --mode acp`).",
+    )
+    .options(&[
+        "--cwd <dir>               Use a specific working directory",
+        "--daemon-socket <path>    Use a specific daemon socket",
+        "-c, --continue            Continue the previous session",
+        "-r, --resume <path|id>    Resume a saved session",
+        "--fork <path|id>          Fork a saved session into a new session",
+        "--no-session              Do not save the session",
+        "--session-dir <dir>       Use a custom session directory",
+        "--provider <name>         Select a model provider",
+        "--model <id>              Select a model",
+        "--thinking <level>        Set reasoning level (off, minimal, low, medium, high, xhigh, max)",
+        "--autonomous              Continue until gates pass or a limit is reached",
+        "--offline                 Disable startup network operations",
+    ])
+    .examples(&["acp", "acp --cwd /path/to/repo", "acp --no-session"]),
 ];
 
 /// Command names that once existed and now print removal guidance.

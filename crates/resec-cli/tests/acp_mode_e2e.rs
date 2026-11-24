@@ -458,7 +458,7 @@ fn acp_cwd_mismatch_is_reported_not_adopted() {
     // (the value is tempdir-random).
     assert!(meta["actual"]
         .as_str()
-        .is_some_and(|actual| actual.starts_with(std::path::MAIN_SEPARATOR)));
+        .is_some_and(|actual| std::path::Path::new(actual).is_absolute()));
 }
 
 #[test]
@@ -825,11 +825,53 @@ fn acp_daemon_attached_eof_teardown_clears_the_connection_mcp_servers() {
     );
 }
 
+#[cfg(windows)]
+fn start_pipe_blocker(
+    socket: &std::path::Path,
+) -> (
+    std::sync::Arc<tokio::sync::Notify>,
+    std::thread::JoinHandle<()>,
+) {
+    let socket = socket.to_path_buf();
+    let stop = std::sync::Arc::new(tokio::sync::Notify::new());
+    let stop_worker = std::sync::Arc::clone(&stop);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("blocker tokio runtime");
+        rt.block_on(async move {
+            let listener = resec_types::platform::transport::bind_transport(&socket)
+                .await
+                .expect("bind blocking pipe listener");
+            let _ = ready_tx.send(());
+            loop {
+                tokio::select! {
+                    () = stop_worker.notified() => break,
+                    accepted = listener.accept() => {
+                        if let Ok(stream) = accepted {
+                            drop(stream);
+                        }
+                    }
+                }
+            }
+        });
+    });
+    ready_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("pipe blocker bound");
+    (stop, handle)
+}
+
 #[test]
 fn acp_mode_daemon_unreachable_exits_1_without_fallback() {
     let home = tempfile::TempDir::new().unwrap();
     let socket = home.path().join("daemon.sock");
+    #[cfg(unix)]
     std::fs::write(&socket, "not a socket").unwrap();
+    #[cfg(windows)]
+    let blocker = start_pipe_blocker(&socket);
     std::fs::write(
         home.path().join("worker-script.json"),
         json!({ "engine": "faux", "responses": ["unused"] }).to_string(),
@@ -838,6 +880,11 @@ fn acp_mode_daemon_unreachable_exits_1_without_fallback() {
     let output = daemon_attached_command(home.path(), &socket, &["--mode", "acp", "--no-session"])
         .output()
         .expect("binary present");
+    #[cfg(windows)]
+    {
+        blocker.0.notify_one();
+        let _ = blocker.1.join();
+    }
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -1100,7 +1147,7 @@ fn acp_daemon_attached_default_session_persists_and_resumes() {
     assert!(
         std::path::Path::new(&session_file)
             .parent()
-            .is_some_and(|dir| dir.ends_with("agent/sessions")),
+            .is_some_and(|dir| dir.ends_with(".resec/sessions")),
         "the session is saved in the session dir: {session_file}"
     );
     assert!(std::fs::read_to_string(&session_file)
@@ -1389,7 +1436,20 @@ fn acp_daemon_attached_failed_turn_publishes_only_the_error_boundary() {
     );
 }
 
-#[cfg(unix)]
+fn force_kill_pid(pid: u64) {
+    #[cfg(unix)]
+    let status = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .expect("kill the supervisor");
+    #[cfg(windows)]
+    let status = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .status()
+        .expect("taskkill the supervisor");
+    assert!(status.success(), "force kill for pid {pid} failed");
+}
+
 #[test]
 fn acp_daemon_attached_supervisor_loss_fails_the_prompt() {
     // The supervisor dies while a prompt is in flight: the pending
@@ -1433,11 +1493,7 @@ fn acp_daemon_attached_supervisor_loss_fails_the_prompt() {
         .expect("the daemon closed without a hello");
     let pid = hello["supervisorPid"].as_u64().expect("supervisor pid");
     drop(probe);
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .expect("kill the supervisor");
-    assert!(killed.success(), "the supervisor crash did not run");
+    force_kill_pid(pid);
     let (prompt_response, _) = client.wait_response(prompt, TIMEOUT);
     assert_eq!(
         prompt_response["error"],
@@ -2435,7 +2491,6 @@ fn acp_user_bash_maps_to_a_synthetic_tool_call() {
     assert!(end["params"]["update"].get("content").is_none(), "{end}");
 }
 
-#[cfg(unix)]
 #[test]
 fn acp_daemon_attached_close_stop_failure_fences_the_session() {
     let mut client = AcpChild::spawn(
@@ -2456,11 +2511,7 @@ fn acp_daemon_attached_close_stop_failure_fences_the_session() {
         .expect("the daemon closed without a hello");
     let pid = hello["supervisorPid"].as_u64().expect("supervisor pid");
     drop(probe);
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .expect("kill the supervisor");
-    assert!(killed.success(), "the supervisor crash did not run");
+    force_kill_pid(pid);
 
     let close = client.request("session/close", &json!({ "sessionId": session_id }));
     let (close_response, _) = client.wait_response(close, TIMEOUT);
@@ -2541,5 +2592,49 @@ fn acp_daemon_attached_close_holds_the_input_pause_until_the_next_session_new() 
     );
 
     let _second = new_session(&mut client);
+    drop(client);
+}
+
+#[test]
+fn acp_public_subcommand_streams_prompt_and_closes_stdio_cleanly_while_daemon_lives() {
+    use std::io::Read as _;
+
+    let mut client = AcpChild::spawn(
+        &["acp"],
+        &json!({ "engine": "faux", "responses": ["SUBCMD-OK"] }),
+    );
+    let socket = client.socket.clone();
+    let session_id = initialize_and_new_session(&mut client);
+    let updates = assert_prompt_ends_turn(&mut client, &session_id, "hello subcommand");
+    let chunk_text: String = updates
+        .iter()
+        .filter(|update| update["params"]["update"]["sessionUpdate"] == "agent_message_chunk")
+        .filter_map(|update| update["params"]["update"]["content"]["text"].as_str())
+        .collect();
+    assert_eq!(chunk_text, "SUBCMD-OK", "updates: {updates:?}");
+
+    client.close_stdin();
+    let status = client.child.wait().expect("resec acp exits after EOF");
+    assert!(status.success(), "resec acp exited with {status}");
+
+    let mut stderr = client.spawn_stderr.take().expect("stderr pipe");
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    let stderr_text = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("resec acp stderr must reach EOF promptly while resident daemon remains alive");
+    assert!(
+        !stderr_text.contains("Error:"),
+        "unexpected error on stderr: {stderr_text}"
+    );
+    assert_eq!(
+        live_sessions(&socket).len(),
+        1,
+        "resident daemon and worker must still be alive when stdio hits EOF"
+    );
     drop(client);
 }

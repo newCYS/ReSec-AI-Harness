@@ -28,12 +28,25 @@ fn internal_error(id: &Value, details: &str) -> Value {
 /// case-normalized-FS cases a lexical comparison misses.
 fn same_cwd(requested: &Path, actual: &Path) -> bool {
     let canonical = |path: &Path| -> PathBuf {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        crate::lease::strip_windows_verbatim_prefix(
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        )
     };
     let requested = canonical(requested);
     let actual = canonical(actual);
     if requested == actual {
         return true;
+    }
+    #[cfg(windows)]
+    {
+        let normalize_win = |path: &Path| -> String {
+            path.to_string_lossy()
+                .replace('/', "\\")
+                .to_ascii_lowercase()
+        };
+        if normalize_win(&requested) == normalize_win(&actual) {
+            return true;
+        }
     }
     #[cfg(unix)]
     {
@@ -50,4 +63,34 @@ fn same_cwd(requested: &Path, actual: &Path) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_cwd_matches_identical_and_rejects_distinct_dirs() {
+        let dir_a = tempfile::tempdir().expect("temp dir a");
+        let dir_b = tempfile::tempdir().expect("temp dir b");
+        assert!(same_cwd(dir_a.path(), dir_a.path()));
+        assert!(same_cwd(&dir_a.path().join("."), dir_a.path()));
+        assert!(!same_cwd(dir_a.path(), dir_b.path()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_cwd_normalizes_windows_verbatim_case_and_separators() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let raw = dir.path().to_string_lossy().to_string();
+        let verbatim = PathBuf::from(format!(r"\\?\{raw}"));
+        let forward_lower = PathBuf::from(raw.replace('\\', "/").to_ascii_lowercase());
+        assert!(same_cwd(&verbatim, dir.path()));
+        assert!(same_cwd(&forward_lower, dir.path()));
+
+        let missing_a = Path::new(r"\\?\C:\ReSec-Missing\Sub/Dir");
+        let missing_b = Path::new(r"c:/resec-missing/sub\dir");
+        assert!(same_cwd(missing_a, missing_b));
+        assert!(!same_cwd(missing_a, Path::new(r"c:\resec-missing\other")));
+    }
 }

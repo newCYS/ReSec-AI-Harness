@@ -521,6 +521,7 @@ pub(crate) enum Outbound {
 ///
 /// Returns an error when the supervisor cannot start or its serve loop fails.
 pub async fn run_supervisor(options: SupervisorOptions) -> Result<()> {
+    resec_types::platform::clear_stdio_inherit_flags();
     let supervisor = Arc::new(Supervisor::new(options)?);
     supervisor.run().await
 }

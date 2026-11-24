@@ -451,6 +451,14 @@ mod winapi {
     pub(crate) const STILL_ACTIVE: u32 = 259;
     /// `winerror.h` `ERROR_ACCESS_DENIED`: the pid exists but is not ours to query.
     const ERROR_ACCESS_DENIED: u32 = 5;
+    /// `winbase.h` `STD_INPUT_HANDLE`.
+    const STD_INPUT_HANDLE: i32 = -10;
+    /// `winbase.h` `STD_OUTPUT_HANDLE`.
+    const STD_OUTPUT_HANDLE: i32 = -11;
+    /// `winbase.h` `STD_ERROR_HANDLE`.
+    const STD_ERROR_HANDLE: i32 = -12;
+    /// `winbase.h` `HANDLE_FLAG_INHERIT`.
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
 
     /// A Win32 `FILETIME`: 100ns ticks since 1601-01-01 UTC, split 32/32.
     #[repr(C)]
@@ -486,6 +494,9 @@ mod winapi {
             user_time: *mut FileTime,
         ) -> i32;
         fn GetLastError() -> u32;
+        fn GetStdHandle(which: i32) -> Handle;
+        fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
+        fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
     }
 
     /// Open a query handle, `None` when the pid does not resolve.
@@ -537,11 +548,112 @@ mod winapi {
         close_handle(handle);
         ok != 0 && exit_code == STILL_ACTIVE
     }
+
+    fn is_valid_handle(handle: Handle) -> bool {
+        !handle.is_null() && handle != std::ptr::without_provenance_mut(usize::MAX)
+    }
+
+    /// Clear `HANDLE_FLAG_INHERIT` on the current process's inheritable std
+    /// handles and return the distinct handles modified so callers can restore
+    /// them once a detached child spawn finishes.
+    pub(crate) fn clear_and_record_inheritable_stdio() -> Vec<Handle> {
+        let mut cleared = Vec::with_capacity(3);
+        for std_id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: queries a fixed Win32 standard-handle selector.
+            let handle = unsafe { GetStdHandle(std_id) };
+            if !is_valid_handle(handle) || cleared.contains(&handle) {
+                continue;
+            }
+            let mut flags = 0u32;
+            // SAFETY: `flags` is valid writable storage for a `DWORD`.
+            let ok = unsafe { GetHandleInformation(handle, std::ptr::from_mut(&mut flags)) };
+            if ok != 0 && (flags & HANDLE_FLAG_INHERIT) != 0 {
+                // SAFETY: clears only `HANDLE_FLAG_INHERIT` on an open std handle.
+                if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } != 0 {
+                    cleared.push(handle);
+                }
+            }
+        }
+        cleared
+    }
+
+    /// Restore `HANDLE_FLAG_INHERIT` on handles previously returned by
+    /// [`clear_and_record_inheritable_stdio`].
+    pub(crate) fn restore_inheritable_handles(handles: &[Handle]) {
+        for &handle in handles {
+            // SAFETY: restores `HANDLE_FLAG_INHERIT` on a handle cleared in the
+            // same serialized critical section.
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            }
+        }
+    }
 }
+
+#[cfg(windows)]
+static STDIO_INHERIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(windows)]
+struct RestoreStdioInheritGuard(Vec<*mut std::ffi::c_void>);
+
+#[cfg(windows)]
+impl Drop for RestoreStdioInheritGuard {
+    fn drop(&mut self) {
+        winapi::restore_inheritable_handles(&self.0);
+    }
+}
+
+/// Run `f` while the process's `stdin`/`stdout`/`stderr` handles are
+/// temporarily marked non-inheritable on Windows so a detached spawn that
+/// redirects stdio does not leak the caller's open pipes via
+/// `CreateProcessW` with `bInheritHandles` enabled.
+#[cfg(windows)]
+pub fn with_non_inheritable_stdio<T>(f: impl FnOnce() -> T) -> T {
+    let _lock = STDIO_INHERIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _restore = RestoreStdioInheritGuard(winapi::clear_and_record_inheritable_stdio());
+    f()
+}
+
+/// Run `f` directly on non-Windows targets where child spawns do not inherit
+/// unredirected parent stdio handles in the same way.
+#[cfg(not(windows))]
+pub fn with_non_inheritable_stdio<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+/// Clear `HANDLE_FLAG_INHERIT` on the current process's standard handles on
+/// Windows so long-lived background services never re-export inherited pipes to
+/// future subprocesses. No-op on non-Windows targets.
+#[cfg(windows)]
+pub fn clear_stdio_inherit_flags() {
+    let _lock = STDIO_INHERIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = winapi::clear_and_record_inheritable_stdio();
+}
+
+/// Clear `HANDLE_FLAG_INHERIT` on standard handles where applicable; no-op on
+/// non-Windows targets.
+#[cfg(not(windows))]
+pub fn clear_stdio_inherit_flags() {}
 
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
+
+    struct KillGrandchildGuard(Option<u32>);
+
+    impl Drop for KillGrandchildGuard {
+        fn drop(&mut self) {
+            if let Some(pid) = self.0.take() {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .output();
+            }
+        }
+    }
 
     #[test]
     fn self_process_identity_and_liveness() {
@@ -560,6 +672,88 @@ mod windows_tests {
         assert_eq!(process_start_id(u32::MAX), None);
         assert!(!is_process_alive(0).unwrap_or(true));
         assert!(!is_process_alive(u32::MAX).unwrap_or(true));
+    }
+
+    #[test]
+    fn with_non_inheritable_stdio_does_not_leak_piped_stderr_to_detached_grandchild() {
+        use std::io::{Read as _, Write as _};
+        use std::os::windows::process::CommandExt as _;
+        use std::process::Stdio;
+        use std::time::Duration;
+
+        const ROLE_ENV: &str = "RESEC_TEST_STDIO_INHERIT_ROLE";
+        const PID_FILE_ENV: &str = "RESEC_TEST_STDIO_INHERIT_PID_FILE";
+        const TEST_NAME: &str = "platform::process::windows_tests::with_non_inheritable_stdio_does_not_leak_piped_stderr_to_detached_grandchild";
+
+        match std::env::var(ROLE_ENV).ok().as_deref() {
+            Some("grandchild") => {
+                std::thread::sleep(Duration::from_secs(15));
+                std::process::exit(0);
+            }
+            Some("child") => {
+                let pid_file = std::env::var_os(PID_FILE_ENV).expect("pid file env");
+                let exe = std::env::current_exe().expect("current_exe");
+                let mut cmd = std::process::Command::new(exe);
+                cmd.args(["--exact", TEST_NAME, "--nocapture"])
+                    .env(ROLE_ENV, "grandchild")
+                    .env_remove(PID_FILE_ENV)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    // CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW
+                    .creation_flags(0x0000_0200 | 0x0000_0008 | 0x0800_0000);
+                let grandchild =
+                    with_non_inheritable_stdio(|| cmd.spawn()).expect("spawn grandchild");
+                std::fs::write(pid_file, grandchild.id().to_string()).expect("write pid");
+                let mut stderr = std::io::stderr();
+                stderr.write_all(b"child-stderr\n").expect("write stderr");
+                stderr.flush().expect("flush stderr");
+                std::process::exit(0);
+            }
+            _ => {}
+        }
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pid_file = dir.path().join("grandchild.pid");
+        let exe = std::env::current_exe().expect("current_exe");
+        let mut child = std::process::Command::new(exe)
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(ROLE_ENV, "child")
+            .env(PID_FILE_ENV, &pid_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn child");
+
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            let _ = tx.send(text);
+        });
+
+        let stderr_text = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("piped stderr must hit EOF promptly without leaking to detached grandchild");
+        assert!(
+            stderr_text.contains("child-stderr"),
+            "unexpected child stderr: {stderr_text}"
+        );
+        let status = child.wait().expect("wait child");
+        assert!(status.success(), "child exited unsuccessfully: {status}");
+
+        let grandchild_pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("read grandchild pid")
+            .trim()
+            .parse()
+            .expect("valid grandchild pid");
+        let _guard = KillGrandchildGuard(Some(grandchild_pid));
+        assert!(
+            is_process_alive(grandchild_pid).unwrap_or(false),
+            "grandchild pid {grandchild_pid} must still be alive when stderr hits EOF"
+        );
     }
 }
 

@@ -197,8 +197,7 @@ fn spawn_supervisor_detached(socket_path: &Path, spawn_cwd: &Path, exe: &Path) -
     resec_core::platform::process::set_new_session(&mut command);
     #[cfg(not(unix))]
     resec_core::platform::process::set_new_process_group(&mut command);
-    command
-        .spawn()
+    resec_types::platform::with_non_inheritable_stdio(|| command.spawn())
         .with_context(|| format!("spawn the ReSec AI daemon on {}", socket_path.display()))?;
     Ok(())
 }
