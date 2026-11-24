@@ -76,6 +76,9 @@ pub enum CoordinationError {
     /// Underlying durable `JSONL` store failure.
     #[error("session JSONL error: {0}")]
     Jsonl(#[from] JsonlStoreError),
+    /// Journal or lock metadata serialization failure.
+    #[error("serialization error: {0}")]
+    Json(#[from] serde_json::Error),
     /// Rebuildable `SQLite` index synchronization failure.
     #[error("session index error: {0}")]
     Index(#[from] IndexError),

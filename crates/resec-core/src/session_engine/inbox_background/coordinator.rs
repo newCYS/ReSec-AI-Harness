@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -239,8 +239,12 @@ impl RunCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(meta) = guard.leases.get(session_id) {
-                return (!meta.is_expired_at(now)).then(|| meta.clone());
+            if let Some(meta) = guard
+                .leases
+                .get(session_id)
+                .filter(|meta| !meta.is_expired_at(now))
+            {
+                return Some(meta.clone());
             }
         }
         let lock_dir = self.config.lock_dir.as_ref()?;
@@ -373,7 +377,7 @@ impl Drop for RunLeaseGuard {
     }
 }
 
-fn lock_file_path(lock_dir: &Path, session_id: &str) -> PathBuf {
+fn lock_stem(session_id: &str) -> String {
     let sanitized: String = session_id
         .chars()
         .map(|ch| {
@@ -384,12 +388,43 @@ fn lock_file_path(lock_dir: &Path, session_id: &str) -> PathBuf {
             }
         })
         .collect();
-    let stem = if sanitized.is_empty() {
-        "session"
+    if sanitized.is_empty() {
+        "session".to_string()
     } else {
-        &sanitized
-    };
+        sanitized
+    }
+}
+
+fn lock_file_path(lock_dir: &Path, session_id: &str) -> PathBuf {
+    let stem = lock_stem(session_id);
     lock_dir.join(format!("{stem}.run.lock"))
+}
+
+fn write_temp_lock_file(
+    dir: &Path,
+    prefix: &str,
+    encoded: &[u8],
+) -> Result<PathBuf, CoordinationError> {
+    let tmp_id = uuid::Uuid::new_v4().simple().to_string();
+    let tmp_path = dir.join(format!("{prefix}.{tmp_id}.tmp"));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .map_err(|err| CoordinationError::LockIo {
+            path: tmp_path.clone(),
+            reason: err.to_string(),
+        })?;
+    if let Err(err) = file.write_all(encoded).and_then(|()| file.flush()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CoordinationError::LockIo {
+            path: tmp_path,
+            reason: err.to_string(),
+        });
+    }
+    drop(file);
+    Ok(tmp_path)
 }
 
 fn acquire_lock_file(
@@ -402,26 +437,41 @@ fn acquire_lock_file(
         path: lock_dir.to_path_buf(),
         reason: err.to_string(),
     })?;
-    let lock_path = lock_file_path(lock_dir, session_id);
-    let encoded = serde_json::to_vec_pretty(metadata).unwrap_or_default();
+    let stem = lock_stem(session_id);
+    let lock_path = lock_dir.join(format!("{stem}.run.lock"));
+    let encoded = serde_json::to_vec_pretty(metadata)?;
 
     for attempt in 0..2 {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
-            Ok(mut file) => {
-                if let Err(err) = file.write_all(&encoded).and_then(|()| file.flush()) {
-                    drop(file);
-                    let _ = fs::remove_file(&lock_path);
-                    return Err(CoordinationError::LockIo {
-                        path: lock_path,
-                        reason: err.to_string(),
-                    });
+        let tmp_path = write_temp_lock_file(lock_dir, &format!("{stem}.run.lock"), &encoded)?;
+        let link_res = fs::hard_link(&tmp_path, &lock_path);
+        let _ = fs::remove_file(&tmp_path);
+
+        let publish_res = match link_res {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::Unsupported => {
+                match OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&lock_path)
+                {
+                    Ok(mut file) => {
+                        if let Err(write_err) = file.write_all(&encoded).and_then(|()| file.flush())
+                        {
+                            drop(file);
+                            let _ = fs::remove_file(&lock_path);
+                            Err(write_err)
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    Err(open_err) => Err(open_err),
                 }
-                return Ok(());
             }
+            Err(err) => Err(err),
+        };
+
+        match publish_res {
+            Ok(()) => return Ok(()),
             Err(err) if err.kind() == ErrorKind::AlreadyExists => {
                 match read_lock_file(&lock_path) {
                     Ok(Some(existing)) if !existing.is_expired_at(now_ms) => {
@@ -433,8 +483,10 @@ fn acquire_lock_file(
                     }
                     Ok(_) if attempt == 0 => {
                         // Lock is either stale/expired or corrupt: reclaim once and retry.
-                        if let Err(rm_err) = fs::remove_file(&lock_path) {
-                            if rm_err.kind() != ErrorKind::NotFound {
+                        match fs::remove_file(&lock_path) {
+                            Ok(()) => {}
+                            Err(rm_err) if rm_err.kind() == ErrorKind::NotFound => {}
+                            Err(rm_err) => {
                                 return Err(CoordinationError::LockIo {
                                     path: lock_path,
                                     reason: rm_err.to_string(),
@@ -486,17 +538,21 @@ fn write_lock_file_overwrite(
     path: &Path,
     metadata: &RunLeaseMetadata,
 ) -> Result<(), CoordinationError> {
-    let encoded = serde_json::to_vec_pretty(metadata).unwrap_or_default();
-    let mut file = File::create(path).map_err(|err| CoordinationError::LockIo {
-        path: path.to_path_buf(),
-        reason: err.to_string(),
-    })?;
-    file.write_all(&encoded)
-        .and_then(|()| file.flush())
-        .map_err(|err| CoordinationError::LockIo {
+    let encoded = serde_json::to_vec_pretty(metadata)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let prefix = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("session.run.lock");
+    let tmp_path = write_temp_lock_file(parent, prefix, &encoded)?;
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CoordinationError::LockIo {
             path: path.to_path_buf(),
             reason: err.to_string(),
-        })
+        });
+    }
+    Ok(())
 }
 
 fn remove_owned_lock_file(path: &Path, expected_run_id: &str) -> Result<(), CoordinationError> {

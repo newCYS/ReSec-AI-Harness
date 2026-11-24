@@ -6,9 +6,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
 
 use resec_store::index::SessionIndex;
 use resec_store::jsonl::{ExtensionEntryInput, JsonlSession};
@@ -20,11 +23,11 @@ use super::super::turn::{
     QueuedPrompt, TurnConfig, TurnControl, TurnError, TurnOutcome, TurnPrompt, TurnRunner,
     TurnStopReason,
 };
-use super::inbox::reassign_inbox_dispatched;
+use super::inbox::{reassign_inbox_dispatched, requeue_inbox_item};
 use super::{
     cancel_inbox_item, enqueue_inbox_prompt, in_flight_inbox_items, mark_inbox_completed,
     mark_inbox_dispatched, pending_inbox_items, CoordinationError, InboxItem, InboxItemStatus,
-    InboxLane, RunCoordinator, RunLeaseGuard,
+    InboxLane, RunCoordinator, RunLeaseGuard, RunLeaseMetadata,
 };
 
 /// `JSONL` extension `customType` storing durable background execution lifecycle entries.
@@ -265,6 +268,18 @@ pub(super) enum ExecutionJournalEvent {
 struct ActiveRunEntry {
     run_id: String,
     control: TurnControl,
+    accepting_steer: bool,
+}
+
+#[derive(Clone, Copy)]
+enum RetryPolicy {
+    AllowRetry,
+    FinalAttempt,
+}
+
+enum BusyDisposition {
+    Enqueued(SubmitOutcome),
+    RetryStart,
 }
 
 #[derive(Default)]
@@ -337,6 +352,18 @@ impl BackgroundRunManager {
         let started_at_ms = lease.metadata().acquired_at_ms;
         let supersedes_run_id = supersedes.as_ref().map(|rec| rec.run_id.clone());
 
+        let control = TurnControl::new();
+        let initial_snapshot = BackgroundRunSnapshot {
+            run_id: run_id.clone(),
+            session_id: session_id.clone(),
+            client_id: spec.client_id.clone(),
+            status: ExecutionStatus::Running,
+            started_at_ms,
+            completed_at_ms: None,
+            outcome: None,
+            error_message: None,
+        };
+
         {
             let mut guard = runner.session().lock().await;
             if let Some(prev) = supersedes.as_ref() {
@@ -373,60 +400,39 @@ impl BackgroundRunManager {
                 },
             )?;
             guard.append_session_state(SessionStateStatus::Active)?;
-        }
 
-        let control = TurnControl::new();
-        let initial_snapshot = BackgroundRunSnapshot {
-            run_id: run_id.clone(),
-            session_id: session_id.clone(),
-            client_id: spec.client_id.clone(),
-            status: ExecutionStatus::Running,
-            started_at_ms,
-            completed_at_ms: None,
-            outcome: None,
-            error_message: None,
-        };
-
-        {
-            let mut guard = self
+            let mut mgr = self
                 .shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.active_by_session.insert(
+            mgr.active_by_session.insert(
                 session_id.clone(),
                 ActiveRunEntry {
                     run_id: run_id.clone(),
                     control: control.clone(),
+                    accepting_steer: true,
                 },
             );
-            guard
-                .controls_by_run
-                .insert(run_id.clone(), control.clone());
-            guard
-                .snapshots_by_run
+            mgr.controls_by_run.insert(run_id.clone(), control.clone());
+            mgr.snapshots_by_run
                 .insert(run_id.clone(), initial_snapshot);
         }
 
         let (completion_tx, completion_rx) = oneshot::channel();
-        let shared = Arc::clone(&self.shared);
-        let task_run_id = run_id.clone();
-        let task_session_id = session_id.clone();
-        let task_control = control.clone();
+        let ctx = BackgroundTaskContext {
+            runner,
+            spec,
+            coordinator: self.coordinator.clone(),
+            lease,
+            shared: Arc::clone(&self.shared),
+            run_id: run_id.clone(),
+            session_id: session_id.clone(),
+            started_at_ms,
+            control: control.clone(),
+            completion_tx,
+        };
 
-        tokio::spawn(async move {
-            run_background_task(
-                runner,
-                spec,
-                lease,
-                shared,
-                task_run_id,
-                task_session_id,
-                started_at_ms,
-                task_control,
-                completion_tx,
-            )
-            .await;
-        });
+        tokio::spawn(run_background_task(ctx));
 
         Ok(BackgroundRunHandle {
             run_id,
@@ -450,42 +456,137 @@ impl BackgroundRunManager {
         spec: BackgroundRunSpec,
         lane: InboxLane,
     ) -> Result<SubmitOutcome, CoordinationError> {
-        let client_id = spec.client_id.clone();
-        let prompt = spec.prompt.clone();
-        match self.start_background_run(runner.clone(), spec).await {
+        match self
+            .start_background_run(runner.clone(), spec.clone())
+            .await
+        {
+            Ok(handle) => return Ok(SubmitOutcome::Started(handle)),
+            Err(CoordinationError::SessionBusy {
+                session_id,
+                active_run_id,
+                ..
+            }) => match self
+                .handle_busy_submission(
+                    &runner,
+                    &session_id,
+                    &active_run_id,
+                    &spec,
+                    lane,
+                    RetryPolicy::AllowRetry,
+                )
+                .await?
+            {
+                BusyDisposition::Enqueued(outcome) => return Ok(outcome),
+                BusyDisposition::RetryStart => {}
+            },
+            Err(err) => return Err(err),
+        }
+
+        match self
+            .start_background_run(runner.clone(), spec.clone())
+            .await
+        {
             Ok(handle) => Ok(SubmitOutcome::Started(handle)),
             Err(CoordinationError::SessionBusy {
                 session_id,
                 active_run_id,
                 ..
-            }) => {
-                let mut item = {
-                    let mut guard = runner.session().lock().await;
-                    enqueue_inbox_prompt(&mut guard, prompt, lane, Some(client_id))?
-                };
-                if lane == InboxLane::Steer {
-                    let live_control = self.live_control(&session_id);
-                    if let Some(ctrl) = live_control {
-                        {
-                            let mut guard = runner.session().lock().await;
-                            mark_inbox_dispatched(&mut guard, &item.item_id, &active_run_id)?;
-                        }
-                        item.status = InboxItemStatus::Dispatched;
-                        item.run_id = Some(active_run_id.clone());
-                        ctrl.enqueue(QueuedPrompt {
-                            text: item.text.clone(),
-                            images: item.images.clone(),
-                            lane: lane.into_prompt_lane(),
-                        });
-                    }
-                }
-                Ok(SubmitOutcome::Queued {
-                    item,
+            }) => match self
+                .handle_busy_submission(
+                    &runner,
+                    &session_id,
+                    &active_run_id,
+                    &spec,
+                    lane,
+                    RetryPolicy::FinalAttempt,
+                )
+                .await?
+            {
+                BusyDisposition::Enqueued(outcome) => Ok(outcome),
+                BusyDisposition::RetryStart => Err(CoordinationError::SessionBusy {
+                    session_id,
                     active_run_id,
-                })
-            }
+                    owner_client_id: spec.client_id,
+                }),
+            },
             Err(err) => Err(err),
         }
+    }
+
+    async fn handle_busy_submission(
+        &self,
+        runner: &TurnRunner,
+        session_id: &str,
+        active_run_id: &str,
+        spec: &BackgroundRunSpec,
+        lane: InboxLane,
+        retry_policy: RetryPolicy,
+    ) -> Result<BusyDisposition, CoordinationError> {
+        let mut session_guard = runner.session().lock().await;
+        let live_target = {
+            let mgr = self
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            mgr.active_by_session
+                .get(session_id)
+                .filter(|entry| entry.run_id == active_run_id && entry.accepting_steer)
+                .map(|entry| entry.control.clone())
+        };
+
+        if let Some(ctrl) = live_target {
+            let mut item = enqueue_inbox_prompt(
+                &mut session_guard,
+                spec.prompt.clone(),
+                lane,
+                Some(spec.client_id.clone()),
+            )?;
+            if lane == InboxLane::Steer {
+                mark_inbox_dispatched(&mut session_guard, &item.item_id, active_run_id)?;
+                item.status = InboxItemStatus::Dispatched;
+                item.run_id = Some(active_run_id.to_string());
+                ctrl.enqueue_tagged_steer(
+                    QueuedPrompt {
+                        text: item.text.clone(),
+                        images: item.images.clone(),
+                        lane: lane.into_prompt_lane(),
+                    },
+                    item.item_id.clone(),
+                );
+            }
+            return Ok(BusyDisposition::Enqueued(SubmitOutcome::Queued {
+                item,
+                active_run_id: active_run_id.to_string(),
+            }));
+        }
+
+        if let Some(active) = self.coordinator.active_lease(session_id) {
+            let item = enqueue_inbox_prompt(
+                &mut session_guard,
+                spec.prompt.clone(),
+                lane,
+                Some(spec.client_id.clone()),
+            )?;
+            return Ok(BusyDisposition::Enqueued(SubmitOutcome::Queued {
+                item,
+                active_run_id: active.run_id,
+            }));
+        }
+
+        if matches!(retry_policy, RetryPolicy::AllowRetry) {
+            return Ok(BusyDisposition::RetryStart);
+        }
+
+        let item = enqueue_inbox_prompt(
+            &mut session_guard,
+            spec.prompt.clone(),
+            lane,
+            Some(spec.client_id.clone()),
+        )?;
+        Ok(BusyDisposition::Enqueued(SubmitOutcome::Queued {
+            item,
+            active_run_id: active_run_id.to_string(),
+        }))
     }
 
     /// Returns the snapshot for the currently running background execution on `session_id`, if any.
@@ -558,6 +659,7 @@ impl BackgroundRunManager {
         options: &RestartPromptOptions,
         index_path: Option<PathBuf>,
     ) -> Result<Option<BackgroundRunHandle>, CoordinationError> {
+        let client_id = client_id.into();
         let latest = {
             let guard = runner.session().lock().await;
             detect_interrupted_executions(&guard)?.pop()
@@ -567,8 +669,21 @@ impl BackgroundRunManager {
         };
 
         if record.resume_count >= options.max_auto_restarts {
+            let cap_lease = self
+                .coordinator
+                .try_acquire(&record.session_id, &client_id, None)?;
+            let reason = format!(
+                "interrupted run `{}` exceeded max_auto_restarts ({})",
+                record.run_id, options.max_auto_restarts
+            );
             {
                 let mut guard = runner.session().lock().await;
+                if let Some(item_id) = record.inbox_item_id.as_deref() {
+                    match cancel_inbox_item(&mut guard, item_id, Some(reason.clone())) {
+                        Ok(()) | Err(CoordinationError::InboxItemNotFound { .. }) => {}
+                        Err(err) => return Err(err),
+                    }
+                }
                 append_execution_event(
                     &mut guard,
                     &ExecutionJournalEvent::Settled {
@@ -576,20 +691,18 @@ impl BackgroundRunManager {
                         status: ExecutionStatus::Failed,
                         completed_at_ms: now_millis(),
                         stop_reason: Some("max_auto_restarts_exceeded".to_string()),
-                        error_message: Some(format!(
-                            "interrupted run `{}` exceeded max_auto_restarts ({})",
-                            record.run_id, options.max_auto_restarts
-                        )),
+                        error_message: Some(reason),
                     },
                 )?;
                 guard.append_session_state(SessionStateStatus::Crash)?;
                 sync_optional_index(&guard, index_path.as_deref())?;
             }
+            drop(cap_lease);
             return Ok(None);
         }
 
         let spec = BackgroundRunSpec {
-            client_id: client_id.into(),
+            client_id,
             prompt: build_interrupted_restart_prompt(&record, options),
             turn_config,
             inbox_item_id: record.inbox_item_id.clone(),
@@ -600,17 +713,6 @@ impl BackgroundRunManager {
             .launch_background_run(runner, spec, Some(record))
             .await?;
         Ok(Some(handle))
-    }
-
-    fn live_control(&self, session_id: &str) -> Option<TurnControl> {
-        let guard = self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .active_by_session
-            .get(session_id)
-            .map(|entry| entry.control.clone())
     }
 }
 
@@ -759,10 +861,10 @@ fn project_executions_with_superseded(
     (superseded, ordered)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_background_task(
+struct BackgroundTaskContext {
     runner: TurnRunner,
     spec: BackgroundRunSpec,
+    coordinator: RunCoordinator,
     lease: RunLeaseGuard,
     shared: Arc<StdMutex<ManagerInner>>,
     run_id: String,
@@ -770,46 +872,103 @@ async fn run_background_task(
     started_at_ms: u64,
     control: TurnControl,
     completion_tx: oneshot::Sender<Result<BackgroundRunSnapshot, CoordinationError>>,
-) {
-    let outcome = execute_run_and_drain(&runner, &spec, &run_id, &control).await;
-    let client_id = spec.client_id.clone();
+}
 
-    let result = match outcome {
-        Ok(execution_res) => {
-            let snapshot = BackgroundRunSnapshot {
-                run_id: run_id.clone(),
-                session_id: session_id.clone(),
-                client_id,
-                status: execution_res.status,
-                started_at_ms,
-                completed_at_ms: Some(execution_res.completed_at_ms),
-                outcome: execution_res.last_outcome,
-                error_message: execution_res.error_message,
-            };
-            {
-                let mut guard = shared
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard
-                    .snapshots_by_run
-                    .insert(run_id.clone(), snapshot.clone());
-                remove_active_tracking(&mut guard, &session_id, &run_id);
-            }
-            drop(lease);
-            Ok(snapshot)
+struct HeartbeatGuard(Option<JoinHandle<()>>);
+
+impl HeartbeatGuard {
+    fn stop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
         }
+    }
+}
+
+impl Drop for HeartbeatGuard {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn spawn_lease_heartbeat(coordinator: RunCoordinator, meta: &RunLeaseMetadata) -> HeartbeatGuard {
+    if meta.ttl_ms == 0 {
+        return HeartbeatGuard(None);
+    }
+    let interval_ms = (meta.ttl_ms / 3).max(10);
+    let session_id = meta.session_id.clone();
+    let run_id = meta.run_id.clone();
+    let client_id = meta.client_id.clone();
+    let handle = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if coordinator
+                .heartbeat(&session_id, &run_id, &client_id)
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    HeartbeatGuard(Some(handle))
+}
+
+struct ActiveExecution<'a> {
+    runner: &'a TurnRunner,
+    spec: &'a BackgroundRunSpec,
+    shared: &'a StdMutex<ManagerInner>,
+    run_id: &'a str,
+    session_id: &'a str,
+    started_at_ms: u64,
+    control: &'a TurnControl,
+    heartbeat: &'a mut HeartbeatGuard,
+    lease: &'a mut Option<RunLeaseGuard>,
+}
+
+async fn run_background_task(ctx: BackgroundTaskContext) {
+    let BackgroundTaskContext {
+        runner,
+        spec,
+        coordinator,
+        lease,
+        shared,
+        run_id,
+        session_id,
+        started_at_ms,
+        control,
+        completion_tx,
+    } = ctx;
+
+    let mut heartbeat = spawn_lease_heartbeat(coordinator, lease.metadata());
+    let mut lease_slot = Some(lease);
+    let mut active = ActiveExecution {
+        runner: &runner,
+        spec: &spec,
+        shared: &shared,
+        run_id: &run_id,
+        session_id: &session_id,
+        started_at_ms,
+        control: &control,
+        heartbeat: &mut heartbeat,
+        lease: &mut lease_slot,
+    };
+
+    let result = match execute_and_settle_run(&mut active).await {
+        Ok(snapshot) => Ok(snapshot),
         Err(err) => {
+            heartbeat.stop();
             let completed_at_ms = now_millis();
-            let err_msg = err.to_string();
             let snapshot = BackgroundRunSnapshot {
                 run_id: run_id.clone(),
                 session_id: session_id.clone(),
-                client_id,
+                client_id: spec.client_id.clone(),
                 status: ExecutionStatus::Failed,
                 started_at_ms,
                 completed_at_ms: Some(completed_at_ms),
                 outcome: None,
-                error_message: Some(err_msg),
+                error_message: Some(err.to_string()),
             };
             {
                 let mut guard = shared
@@ -818,7 +977,7 @@ async fn run_background_task(
                 guard.snapshots_by_run.insert(run_id.clone(), snapshot);
                 remove_active_tracking(&mut guard, &session_id, &run_id);
             }
-            drop(lease);
+            drop(lease_slot.take());
             Err(err)
         }
     };
@@ -826,75 +985,68 @@ async fn run_background_task(
     let _ = completion_tx.send(result);
 }
 
-struct ExecutedRunResult {
-    status: ExecutionStatus,
-    completed_at_ms: u64,
-    last_outcome: Option<TurnOutcome>,
-    error_message: Option<String>,
-}
-
-async fn execute_run_and_drain(
-    runner: &TurnRunner,
-    spec: &BackgroundRunSpec,
-    run_id: &str,
-    control: &TurnControl,
-) -> Result<ExecutedRunResult, CoordinationError> {
-    let mut index = match spec.index_path.as_ref() {
+async fn execute_and_settle_run(
+    exec: &mut ActiveExecution<'_>,
+) -> Result<BackgroundRunSnapshot, CoordinationError> {
+    let mut index = match exec.spec.index_path.as_ref() {
         Some(path) => Some(SessionIndex::open(path)?),
         None => None,
     };
 
-    let mut primary_res = runner
-        .run_turn(
-            &spec.turn_config,
-            spec.prompt.clone(),
-            control,
-            index.as_mut(),
-        )
-        .await;
+    let mut current_prompt = exec.spec.prompt.clone();
+    let (mut guard, final_res, aborted, failed_err) = loop {
+        let turn_res = exec
+            .runner
+            .run_turn(
+                &exec.spec.turn_config,
+                current_prompt,
+                exec.control,
+                index.as_mut(),
+            )
+            .await;
 
-    let mut aborted = is_run_aborted(&primary_res);
-    let mut failed_err = extract_run_failure(&primary_res);
+        let aborted = is_run_aborted(&turn_res);
+        let failed_err = extract_run_failure(&turn_res);
+        let mut guard = exec.runner.session().lock().await;
 
-    if !aborted && failed_err.is_none() {
-        loop {
-            let next_item = {
-                let mut guard = runner.session().lock().await;
-                finalize_dispatched_items(&mut guard, run_id, None)?;
-                let pending = pending_inbox_items(&guard)?;
-                let next = pending
-                    .iter()
-                    .find(|item| item.lane == InboxLane::Steer)
-                    .or_else(|| pending.iter().find(|item| item.lane == InboxLane::FollowUp))
-                    .cloned();
-                if let Some(ref item) = next {
-                    mark_inbox_dispatched(&mut guard, &item.item_id, run_id)?;
-                }
-                next
+        for item_id in exec.control.take_unconsumed_tagged_steers() {
+            requeue_inbox_item(&mut guard, &item_id)?;
+        }
+
+        if aborted || failed_err.is_some() {
+            break (guard, turn_res, aborted, failed_err);
+        }
+
+        finalize_dispatched_items(&mut guard, exec.run_id, None)?;
+        let pending = pending_inbox_items(&guard)?;
+        let next = pending
+            .iter()
+            .find(|item| item.lane == InboxLane::Steer)
+            .or_else(|| pending.iter().find(|item| item.lane == InboxLane::FollowUp))
+            .cloned();
+        if let Some(item) = next {
+            mark_inbox_dispatched(&mut guard, &item.item_id, exec.run_id)?;
+            drop(guard);
+            current_prompt = TurnPrompt {
+                text: item.text,
+                images: item.images,
             };
+        } else {
+            break (guard, turn_res, aborted, failed_err);
+        }
+    };
 
-            let Some(item) = next_item else {
-                break;
-            };
-
-            let follow_res = runner
-                .run_turn(
-                    &spec.turn_config,
-                    TurnPrompt {
-                        text: item.text,
-                        images: item.images,
-                    },
-                    control,
-                    index.as_mut(),
-                )
-                .await;
-
-            aborted = is_run_aborted(&follow_res);
-            failed_err = extract_run_failure(&follow_res);
-            primary_res = follow_res;
-            if aborted || failed_err.is_some() {
-                break;
-            }
+    {
+        let mut mgr = exec
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = mgr
+            .active_by_session
+            .get_mut(exec.session_id)
+            .filter(|entry| entry.run_id == exec.run_id)
+        {
+            entry.accepting_steer = false;
         }
     }
 
@@ -905,7 +1057,7 @@ async fn execute_run_and_drain(
             SessionStateStatus::Active,
             Some("aborted".to_string()),
             failed_err,
-            primary_res.ok(),
+            final_res.ok(),
         )
     } else if let Some(err_msg) = failed_err {
         (
@@ -913,10 +1065,10 @@ async fn execute_run_and_drain(
             SessionStateStatus::Crash,
             Some("failed".to_string()),
             Some(err_msg),
-            primary_res.ok(),
+            final_res.ok(),
         )
     } else {
-        let outcome = primary_res.ok();
+        let outcome = final_res.ok();
         let stop_str = outcome
             .as_ref()
             .map(|out| turn_stop_reason_str(out.stop_reason).to_string());
@@ -929,38 +1081,52 @@ async fn execute_run_and_drain(
         )
     };
 
-    {
-        let mut guard = runner.session().lock().await;
-        if status == ExecutionStatus::Completed {
-            finalize_dispatched_items(&mut guard, run_id, None)?;
-        } else {
-            let reason = error_message.as_deref().or(stop_reason.as_deref());
-            finalize_dispatched_items(&mut guard, run_id, reason)?;
-        }
-        append_execution_event(
-            &mut guard,
-            &ExecutionJournalEvent::Settled {
-                run_id: run_id.to_string(),
-                status,
-                completed_at_ms,
-                stop_reason,
-                error_message: error_message.clone(),
-            },
-        )?;
-        if state_status == SessionStateStatus::Crash {
-            guard.append_session_state(SessionStateStatus::Crash)?;
-        }
-        if let (Some(idx), Some(path)) = (index.as_mut(), guard.path()) {
-            idx.upsert_from_jsonl(path)?;
-        }
+    if status != ExecutionStatus::Completed {
+        let reason = error_message.as_deref().or(stop_reason.as_deref());
+        finalize_dispatched_items(&mut guard, exec.run_id, reason)?;
     }
 
-    Ok(ExecutedRunResult {
+    append_execution_event(
+        &mut guard,
+        &ExecutionJournalEvent::Settled {
+            run_id: exec.run_id.to_string(),
+            status,
+            completed_at_ms,
+            stop_reason,
+            error_message: error_message.clone(),
+        },
+    )?;
+    if state_status == SessionStateStatus::Crash {
+        guard.append_session_state(SessionStateStatus::Crash)?;
+    }
+    if let (Some(idx), Some(path)) = (index.as_mut(), guard.path()) {
+        idx.upsert_from_jsonl(path)?;
+    }
+
+    exec.heartbeat.stop();
+    let snapshot = BackgroundRunSnapshot {
+        run_id: exec.run_id.to_string(),
+        session_id: exec.session_id.to_string(),
+        client_id: exec.spec.client_id.clone(),
         status,
-        completed_at_ms,
-        last_outcome,
+        started_at_ms: exec.started_at_ms,
+        completed_at_ms: Some(completed_at_ms),
+        outcome: last_outcome,
         error_message,
-    })
+    };
+    {
+        let mut mgr = exec
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        mgr.snapshots_by_run
+            .insert(exec.run_id.to_string(), snapshot.clone());
+        remove_active_tracking(&mut mgr, exec.session_id, exec.run_id);
+    }
+    drop(exec.lease.take());
+    drop(guard);
+
+    Ok(snapshot)
 }
 
 fn finalize_dispatched_items(
@@ -1032,7 +1198,7 @@ pub(super) fn append_execution_event(
     session: &mut JsonlSession,
     event: &ExecutionJournalEvent,
 ) -> Result<(), CoordinationError> {
-    let value = serde_json::to_value(event).unwrap_or_default();
+    let value = serde_json::to_value(event)?;
     session.append_extension(ExtensionEntryInput {
         custom_type: EXECUTION_RECORD_CUSTOM_TYPE.to_string(),
         data: Some(value),

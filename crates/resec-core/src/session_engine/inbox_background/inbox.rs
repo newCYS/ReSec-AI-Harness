@@ -97,6 +97,10 @@ enum InboxEventRecord {
         run_id: String,
         dispatched_at_ms: u64,
     },
+    Requeued {
+        item_id: String,
+        requeued_at_ms: u64,
+    },
     Completed {
         item_id: String,
         run_id: String,
@@ -167,6 +171,15 @@ pub fn project_inbox(entries: &[FileEntry]) -> Vec<InboxItem> {
                         item.status = InboxItemStatus::Dispatched;
                         item.run_id = Some(run_id);
                     }
+                }
+            }
+            InboxEventRecord::Requeued { item_id, .. } => {
+                if let Some(item) = items
+                    .get_mut(&item_id)
+                    .filter(|item| item.status == InboxItemStatus::Dispatched)
+                {
+                    item.status = InboxItemStatus::Queued;
+                    item.run_id = None;
                 }
             }
             InboxEventRecord::Completed {
@@ -381,6 +394,26 @@ pub fn cancel_inbox_item(
     )
 }
 
+pub(super) fn requeue_inbox_item(
+    session: &mut JsonlSession,
+    item_id: &str,
+) -> Result<(), CoordinationError> {
+    let existing = projected_active_inbox(session)?;
+    let is_dispatched = existing
+        .iter()
+        .any(|item| item.item_id == item_id && item.status == InboxItemStatus::Dispatched);
+    if !is_dispatched {
+        return Ok(());
+    }
+    append_inbox_event(
+        session,
+        &InboxEventRecord::Requeued {
+            item_id: item_id.to_string(),
+            requeued_at_ms: now_millis(),
+        },
+    )
+}
+
 fn projected_active_inbox(session: &JsonlSession) -> Result<Vec<InboxItem>, CoordinationError> {
     let branch: Vec<FileEntry> = session.active_branch()?.into_iter().cloned().collect();
     Ok(project_inbox(&branch))
@@ -390,7 +423,7 @@ fn append_inbox_event(
     session: &mut JsonlSession,
     record: &InboxEventRecord,
 ) -> Result<(), CoordinationError> {
-    let value = serde_json::to_value(record).unwrap_or_default();
+    let value = serde_json::to_value(record)?;
     session.append_extension(ExtensionEntryInput {
         custom_type: INBOX_EVENT_CUSTOM_TYPE.to_string(),
         data: Some(value),

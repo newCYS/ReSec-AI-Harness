@@ -19,7 +19,7 @@ use resec_store::jsonl::{ExtensionEntryInput, FsyncPolicy, JsonlSession, NewSess
 use resec_types::session::{FileEntry, SessionStateStatus};
 use resec_types::JsonMap;
 
-use super::super::turn::{TurnConfig, TurnLimits, TurnPrompt, TurnRunner};
+use super::super::turn::{TurnConfig, TurnEvent, TurnLimits, TurnPrompt, TurnRunner};
 use super::execution::{append_execution_event, ExecutionJournalEvent};
 use super::{
     cancel_inbox_item, detect_interrupted_executions, enqueue_inbox_prompt, in_flight_inbox_items,
@@ -255,6 +255,35 @@ fn run_coordinator_blocks_concurrent_clients_in_memory_and_across_lock_files() {
     )
     .expect("valid json");
     assert_eq!(persisted.run_id, "run-new-owner");
+
+    // 4. Expired in-memory lease falls through to newer on-disk lock owner.
+    let short_dir = TempDir::new().expect("short ttl lock dir");
+    let short_cfg = RunCoordinatorConfig {
+        lock_dir: Some(short_dir.path().to_path_buf()),
+        lease_ttl_ms: 25,
+    };
+    let short_1 = RunCoordinator::new(short_cfg.clone());
+    let short_2 = RunCoordinator::new(short_cfg);
+    let mut g_short_1 = short_1
+        .try_acquire("sess-shadow", "client-old", None)
+        .expect("short_1 acquires");
+    std::thread::sleep(Duration::from_millis(60));
+    let _g_short_2 = short_2
+        .try_acquire("sess-shadow", "client-new", None)
+        .expect("short_2 reclaims expired disk lock");
+    let visible = short_1
+        .active_lease("sess-shadow")
+        .expect("expired in-memory entry must fall through to lock_dir");
+    assert_eq!(visible.client_id, "client-new");
+    let _ = g_short_1.heartbeat();
+    drop(g_short_1);
+    assert_eq!(
+        short_2
+            .active_lease("sess-shadow")
+            .expect("new owner remains active")
+            .client_id,
+        "client-new"
+    );
 }
 
 #[test]
@@ -645,9 +674,18 @@ async fn detects_and_restarts_interrupted_execution_after_simulated_crash_and_ca
         assert_eq!(reclaimed.run_id.as_deref(), Some(restarted_run_id.as_str()));
     }
 
-    // Retry cap enforcement: an unsettled run already at max_auto_restarts is marked Failed + Crash.
-    {
+    // Retry cap enforcement: checks session busy guard, marks run Failed + Crash, and cancels item.
+    let exhausted_item = {
         let mut guard = session.lock().await;
+        let item = enqueue_inbox_prompt(
+            &mut guard,
+            TurnPrompt::text("Retry loop"),
+            InboxLane::FollowUp,
+            Some("dead-2".to_string()),
+        )
+        .expect("enqueue exhausted item");
+        mark_inbox_dispatched(&mut guard, &item.item_id, "exhausted-run")
+            .expect("dispatch exhausted item");
         append_execution_event(
             &mut guard,
             &ExecutionJournalEvent::Started {
@@ -655,14 +693,27 @@ async fn detects_and_restarts_interrupted_execution_after_simulated_crash_and_ca
                 session_id: "crash-restart".to_string(),
                 client_id: "dead-2".to_string(),
                 prompt_text: "Retry loop".to_string(),
-                inbox_item_id: None,
+                inbox_item_id: Some(item.item_id.clone()),
                 started_at_ms: 2_000,
                 resume_count: opts.max_auto_restarts,
                 supersedes_run_id: None,
             },
         )
         .expect("append exhausted run");
-    }
+        item
+    };
+
+    let active_holder = manager
+        .coordinator()
+        .try_acquire("crash-restart", "busy-client", None)
+        .expect("acquire active lease");
+    let busy = manager
+        .restart_interrupted(runner.clone(), "recovery-2", cfg.clone(), &opts, None)
+        .await
+        .err()
+        .expect("cap settlement must respect active lease");
+    assert!(matches!(busy, CoordinationError::SessionBusy { .. }));
+    drop(active_holder);
 
     let capped = manager
         .restart_interrupted(runner, "recovery-2", cfg, &opts, None)
@@ -674,6 +725,12 @@ async fn detects_and_restarts_interrupted_execution_after_simulated_crash_and_ca
     assert!(detect_interrupted_executions(&guard).unwrap().is_empty());
     let execs = project_executions(guard.entries());
     assert_eq!(execs.last().unwrap().status, ExecutionStatus::Failed);
+    let inbox = project_inbox(guard.entries());
+    let settled_item = inbox
+        .iter()
+        .find(|entry| entry.item_id == exhausted_item.item_id)
+        .expect("exhausted inbox item recorded");
+    assert_eq!(settled_item.status, InboxItemStatus::Cancelled);
     assert!(matches!(
         guard.entries().last(),
         Some(FileEntry::SessionState { payload, .. })
@@ -783,4 +840,176 @@ async fn background_run_abort_cancels_cleanly_and_releases_coordinator_lease() {
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].item_id, queued.item_id);
     assert_eq!(inbox[0].status, InboxItemStatus::Completed);
+}
+
+#[tokio::test]
+async fn late_steer_during_max_steps_wrapup_is_requeued_and_executed() {
+    let dir = TempDir::new().expect("tempdir");
+    let (_path, session_val) = create_disk_session(&dir, "bg-late-steer");
+    let session = Arc::new(Mutex::new(session_val));
+    let runner = TurnRunner::new(Arc::clone(&session));
+    let manager = BackgroundRunManager::default();
+
+    let log = Arc::new(StdMutex::new(Vec::new()));
+    let tool: Arc<dyn AgentTool> = Arc::new(GateTool {
+        tool_name: "gate".to_string(),
+        started: Arc::new(Notify::new()),
+        release: None,
+        log: Arc::clone(&log),
+    });
+
+    let provider = Arc::new(ScriptedProvider::new(test_model()));
+    provider.push_tool_call_turn(None, vec![("c1", "gate", json!({ "label": "step1" }))]);
+    provider.push_text_turn("max-steps summary");
+    provider.push_text_turn("handled late steer");
+
+    let steer_cfg = turn_config(&provider, Vec::new());
+    let sink_manager = manager.clone();
+    let sink_runner = runner.clone();
+    let mut cfg = turn_config(&provider, vec![tool]);
+    cfg.limits = TurnLimits {
+        max_steps: 1,
+        ..TurnLimits::default()
+    };
+    cfg.event_sink = Some(Arc::new(move |ev| {
+        let sink_manager = sink_manager.clone();
+        let sink_runner = sink_runner.clone();
+        let steer_cfg = steer_cfg.clone();
+        Box::pin(async move {
+            if matches!(ev, TurnEvent::MaxStepsWarningInjected { .. }) {
+                let outcome = sink_manager
+                    .submit_or_queue(
+                        sink_runner,
+                        BackgroundRunSpec {
+                            client_id: "c-late-steer".to_string(),
+                            prompt: TurnPrompt::text("late steer during wrapup"),
+                            turn_config: steer_cfg,
+                            inbox_item_id: None,
+                            resume_count: 0,
+                            index_path: None,
+                        },
+                        InboxLane::Steer,
+                    )
+                    .await?;
+                assert!(matches!(
+                    outcome,
+                    SubmitOutcome::Queued { ref item, .. }
+                        if item.status == InboxItemStatus::Dispatched
+                ));
+            }
+            Ok(())
+        })
+    }));
+
+    let handle = manager
+        .start_background_run(
+            runner,
+            BackgroundRunSpec {
+                client_id: "c-main".to_string(),
+                prompt: TurnPrompt::text("trigger max steps"),
+                turn_config: cfg,
+                inbox_item_id: None,
+                resume_count: 0,
+                index_path: None,
+            },
+        )
+        .await
+        .expect("start run");
+
+    let snap = tokio::time::timeout(Duration::from_secs(3), handle.wait())
+        .await
+        .expect("run finishes")
+        .expect("ok");
+    assert_eq!(snap.status, ExecutionStatus::Completed);
+    assert_eq!(
+        snap.outcome
+            .as_ref()
+            .and_then(|o| o.last_assistant_text.as_deref()),
+        Some("handled late steer")
+    );
+
+    let calls = provider.calls();
+    assert_eq!(calls.len(), 3);
+    let call3_json = serde_json::to_string(&calls[2].messages).expect("serialize call 3");
+    assert!(call3_json.contains("late steer during wrapup"));
+
+    let guard = session.lock().await;
+    assert!(pending_inbox_items(&guard).unwrap().is_empty());
+    let inbox = project_inbox(guard.entries());
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].text, "late steer during wrapup");
+    assert_eq!(inbox[0].status, InboxItemStatus::Completed);
+}
+
+#[tokio::test]
+async fn background_run_heartbeats_lease_past_ttl_and_blocks_reclaim() {
+    let dir = TempDir::new().expect("tempdir");
+    let lock_dir = TempDir::new().expect("lock dir");
+    let (_path, session_val) = create_disk_session(&dir, "bg-hb");
+    let session = Arc::new(Mutex::new(session_val));
+    let runner = TurnRunner::new(Arc::clone(&session));
+
+    let coord_cfg = RunCoordinatorConfig {
+        lock_dir: Some(lock_dir.path().to_path_buf()),
+        lease_ttl_ms: 120,
+    };
+    let coord_1 = RunCoordinator::new(coord_cfg.clone());
+    let coord_2 = RunCoordinator::new(coord_cfg);
+    let manager = BackgroundRunManager::new(coord_1);
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let log = Arc::new(StdMutex::new(Vec::new()));
+    let tool: Arc<dyn AgentTool> = Arc::new(GateTool {
+        tool_name: "gate".to_string(),
+        started: Arc::clone(&started),
+        release: Some(Arc::clone(&release)),
+        log,
+    });
+
+    let provider = Arc::new(ScriptedProvider::new(test_model()));
+    provider.push_tool_call_turn(None, vec![("c1", "gate", json!({ "label": "hold" }))]);
+    provider.push_text_turn("done after ttl");
+
+    let handle = manager
+        .start_background_run(
+            runner,
+            BackgroundRunSpec {
+                client_id: "c-hb".to_string(),
+                prompt: TurnPrompt::text("long run"),
+                turn_config: turn_config(&provider, vec![tool]),
+                inbox_item_id: None,
+                resume_count: 0,
+                index_path: None,
+            },
+        )
+        .await
+        .expect("start long run");
+
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .expect("gate entered");
+    let initial_lease = coord_2
+        .active_lease("bg-hb")
+        .expect("initial lock file present");
+
+    tokio::time::sleep(Duration::from_millis(220)).await;
+
+    let busy = coord_2
+        .try_acquire("bg-hb", "c-intruder", None)
+        .err()
+        .expect("heartbeated lease must resist reclaim past initial TTL");
+    assert!(matches!(busy, CoordinationError::SessionBusy { .. }));
+    let refreshed = coord_2
+        .active_lease("bg-hb")
+        .expect("lease remains active on disk");
+    assert!(refreshed.heartbeat_at_ms > initial_lease.acquired_at_ms);
+
+    release.notify_one();
+    let snap = tokio::time::timeout(Duration::from_secs(3), handle.wait())
+        .await
+        .expect("long run completes")
+        .expect("ok");
+    assert_eq!(snap.status, ExecutionStatus::Completed);
+    assert!(!lock_dir.path().join("bg-hb.run.lock").exists());
 }

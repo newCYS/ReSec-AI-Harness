@@ -264,11 +264,16 @@ pub struct TurnOutcome {
     pub error_message: Option<String>,
 }
 
+struct QueuedSteering {
+    prompt: QueuedPrompt,
+    item_id: Option<String>,
+}
+
 /// Shared handle used by callers, UIs, or tools to steer, enqueue follow-ups, or abort a live turn.
 #[derive(Clone, Default)]
 pub struct TurnControl {
     abort: AbortController,
-    steering: Arc<StdMutex<VecDeque<QueuedPrompt>>>,
+    steering: Arc<StdMutex<VecDeque<QueuedSteering>>>,
     follow_up: Arc<StdMutex<VecDeque<QueuedPrompt>>>,
 }
 
@@ -281,14 +286,51 @@ impl TurnControl {
 
     /// Appends `prompt` to its designated queue lane (`Steer` or `FollowUp`).
     pub fn enqueue(&self, prompt: QueuedPrompt) {
-        let queue = match prompt.lane {
-            PromptQueueLane::Steer => &self.steering,
-            PromptQueueLane::FollowUp => &self.follow_up,
-        };
-        queue
+        match prompt.lane {
+            PromptQueueLane::Steer => self
+                .steering
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push_back(QueuedSteering {
+                    prompt,
+                    item_id: None,
+                }),
+            PromptQueueLane::FollowUp => self
+                .follow_up
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push_back(prompt),
+        }
+    }
+
+    /// Enqueues a durable-inbox-backed steering prompt identified by `item_id`.
+    pub(crate) fn enqueue_tagged_steer(&self, prompt: QueuedPrompt, item_id: String) {
+        self.steering
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push_back(prompt);
+            .push_back(QueuedSteering {
+                prompt,
+                item_id: Some(item_id),
+            });
+    }
+
+    /// Drains any unconsumed tagged steering entries in FIFO order while preserving
+    /// untagged steering entries in original order.
+    pub(crate) fn take_unconsumed_tagged_steers(&self) -> Vec<String> {
+        let mut guard = self
+            .steering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut preserved = VecDeque::with_capacity(guard.len());
+        let mut removed = Vec::new();
+        for entry in guard.drain(..) {
+            match entry.item_id {
+                Some(item_id) => removed.push(item_id),
+                None => preserved.push_back(entry),
+            }
+        }
+        *guard = preserved;
+        removed
     }
 
     /// Convenience helper to enqueue a text-only steering prompt.
@@ -811,7 +853,8 @@ fn build_primary_loop_config(
                 state.steered_count += drained.len();
             }
             let mut messages = Vec::with_capacity(drained.len());
-            for item in drained {
+            for entry in drained {
+                let item = entry.prompt;
                 emit_turn_event(
                     steer_sink.as_ref(),
                     TurnEvent::PromptAdmitted {
@@ -928,10 +971,7 @@ fn base_loop_config(config: &TurnConfig, session_id: &str) -> AgentLoopConfig {
     loop_config
 }
 
-fn drain_queue_lane(
-    queue: &StdMutex<VecDeque<QueuedPrompt>>,
-    mode: QueueMode,
-) -> Vec<QueuedPrompt> {
+fn drain_queue_lane<T>(queue: &StdMutex<VecDeque<T>>, mode: QueueMode) -> Vec<T> {
     let mut guard = queue
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
