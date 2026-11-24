@@ -23,6 +23,7 @@ pub mod harness_digest;
 pub mod headless;
 pub mod host_requests;
 pub mod image_model_routing;
+pub mod inbox_background;
 pub mod ipython_state;
 pub mod messages;
 pub mod provider_adapter;
