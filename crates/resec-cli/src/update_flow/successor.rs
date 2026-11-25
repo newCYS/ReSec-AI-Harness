@@ -71,8 +71,7 @@ pub fn spawn_supervisor(
     resec_core::platform::process::set_new_session(&mut command);
     #[cfg(not(unix))]
     resec_core::platform::process::set_new_process_group(&mut command);
-    let child = command
-        .spawn()
+    let child = resec_types::platform::with_non_inheritable_stdio(|| command.spawn())
         .with_context(|| format!("spawn the successor supervisor from {}", exe.display()))?;
     Ok(u64::from(child.id()))
 }

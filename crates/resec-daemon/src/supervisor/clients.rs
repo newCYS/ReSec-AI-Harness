@@ -142,8 +142,7 @@ impl Supervisor {
         };
         write_line(&mut writer, &serde_json::to_value(&hello)?).await?;
 
-        let mut reader = BufReader::new(reader);
-        let mut line = String::new();
+        let mut lines = BufReader::new(reader).lines();
         let mut events = self.events.subscribe();
         // Session events ride this per-connection queue (the subscriber
         // registry resolves delivery at publish time, TS `handleWorkerFrame`
@@ -172,14 +171,12 @@ impl Supervisor {
             crate::backpressure::CLIENT_DISPATCH_CONCURRENCY,
         ));
         loop {
-            line.clear();
             tokio::select! {
                 biased;
-                read = reader.read_line(&mut line), if dispatch_slots.available_permits() > 0 => {
-                    let Ok(read) = read else { break };
-                    if read == 0 {
-                        break;
-                    }
+                // `Lines::next_line` retains partial bytes across select! cancellations,
+                // unlike `AsyncBufReadExt::read_line`.
+                next = lines.next_line(), if dispatch_slots.available_permits() > 0 => {
+                    let Ok(Some(line)) = next else { break };
                     let trimmed = line.trim().to_string();
                     if trimmed.is_empty() {
                         continue;
@@ -1461,5 +1458,114 @@ mod tests {
         })
         .await;
         assert!(stopped.is_ok(), "the owned worker was never stopped");
+    }
+}
+
+#[cfg(test)]
+mod cancel_safety_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::{json, Value};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    use crate::supervisor::{ClientRouting, Supervisor, SupervisorOptions};
+
+    #[tokio::test]
+    async fn serve_client_preserves_partial_command_line_across_event_broadcast() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let options = SupervisorOptions {
+            socket_path: dir.path().join("daemon.sock"),
+            agent_dir: dir.path().join("agent"),
+        };
+        let supervisor = Arc::new(Supervisor::new(options.clone()).expect("supervisor"));
+        let listener = resec_types::platform::transport::bind_transport(&options.socket_path)
+            .await
+            .expect("bind");
+        let connection = {
+            let supervisor = Arc::clone(&supervisor);
+            tokio::spawn(async move {
+                let stream = listener.accept().await.expect("accept");
+                supervisor.handle_client(stream).await
+            })
+        };
+
+        let client_stream =
+            resec_types::platform::transport::connect_transport(&options.socket_path)
+                .await
+                .expect("connect");
+        let (client_read, mut client_write) = client_stream.split();
+        let mut client_lines = BufReader::new(client_read).lines();
+
+        let hello = tokio::time::timeout(Duration::from_secs(2), client_lines.next_line())
+            .await
+            .expect("hello timeout")
+            .expect("hello read")
+            .expect("hello line");
+        assert!(
+            hello.contains("\"type\":\"daemon_hello\""),
+            "unexpected greeting: {hello}"
+        );
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while supervisor.events.receiver_count() == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "connection loop never subscribed to events"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let envelope = json!({
+            "type": "command",
+            "id": "split-cmd-1",
+            "protocol": {"name": "resec.daemon", "version": 7},
+            "clientId": "split-client",
+            "command": {"type": "roster_unsubscribe", "id": "split-cmd-1"},
+        });
+        let encoded = serde_json::to_string(&envelope).unwrap();
+        let (first_half, second_half) = encoded.split_at(encoded.len() / 2);
+        client_write
+            .write_all(first_half.as_bytes())
+            .await
+            .expect("write first half");
+        client_write.flush().await.expect("flush first half");
+        // Allow serve_client to read the first half and park waiting for '\n'.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let _ = supervisor.events.send((
+            ClientRouting::Broadcast,
+            Arc::new(json!({ "type": "heartbeats_changed" })),
+        ));
+        let event_line = tokio::time::timeout(Duration::from_secs(2), client_lines.next_line())
+            .await
+            .expect("event timeout")
+            .expect("event read")
+            .expect("event line");
+        assert!(
+            event_line.contains("\"heartbeats_changed\""),
+            "expected broadcast event before command completion: {event_line}"
+        );
+
+        let mut tail = second_half.as_bytes().to_vec();
+        tail.push(b'\n');
+        client_write
+            .write_all(&tail)
+            .await
+            .expect("write second half");
+        client_write.flush().await.expect("flush second half");
+
+        let response_line = tokio::time::timeout(Duration::from_secs(2), client_lines.next_line())
+            .await
+            .expect("response timeout: partial command line was lost across select! wakeup")
+            .expect("response read")
+            .expect("response line");
+        let response: Value = serde_json::from_str(&response_line).expect("response JSON");
+        assert_eq!(response["id"], json!("split-cmd-1"));
+        assert_eq!(response["success"], json!(true));
+
+        drop(client_write);
+        drop(client_lines);
+        let _ = tokio::time::timeout(Duration::from_secs(2), connection).await;
     }
 }

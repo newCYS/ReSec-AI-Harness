@@ -842,20 +842,17 @@ fn start_pipe_blocker(
             .build()
             .expect("blocker tokio runtime");
         rt.block_on(async move {
-            let listener = resec_types::platform::transport::bind_transport(&socket)
+            // Hold one occupied first_pipe_instance without calling `accept()` so
+            // supervisor rebinds fail with ACCESS_DENIED and client probes hit
+            // ERROR_PIPE_BUSY cleanly until timeout, without churning accepted pipes.
+            let _listener = resec_types::platform::transport::bind_transport(&socket)
                 .await
                 .expect("bind blocking pipe listener");
+            let _occupier = resec_types::platform::transport::connect_transport(&socket)
+                .await
+                .expect("occupy blocking pipe instance");
             let _ = ready_tx.send(());
-            loop {
-                tokio::select! {
-                    () = stop_worker.notified() => break,
-                    accepted = listener.accept() => {
-                        if let Ok(stream) = accepted {
-                            drop(stream);
-                        }
-                    }
-                }
-            }
+            stop_worker.notified().await;
         });
     });
     ready_rx

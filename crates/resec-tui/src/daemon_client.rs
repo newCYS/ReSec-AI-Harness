@@ -351,14 +351,70 @@ impl DaemonClient {
         })?;
 
         let (reader_half, writer_half) = connect.split();
+        let mut reader = BufReader::new(reader_half);
+        let mut pre_hello_events = Vec::new();
+        // Complete and validate `daemon_hello` before spawning background tasks so
+        // aborted probes never leave detached writer shutdowns or reader aborts behind.
+        let hello = tokio::time::timeout(Duration::from_millis(HELLO_TIMEOUT_MS), async {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => {
+                        return Err(anyhow!("the daemon connection closed before the handshake"));
+                    }
+                    Ok(_) => {}
+                }
+                let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+                    continue;
+                };
+                let frame_type = value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if frame_type == "daemon_hello" {
+                    return Ok(value);
+                }
+                if let Some(event) = client_event_from_value(&value) {
+                    pre_hello_events.push(event);
+                }
+            }
+        })
+        .await
+        .map_err(|_| {
+            anyhow!(
+                "Timed out after {HELLO_TIMEOUT_MS}ms waiting for the ReSec AI daemon handshake. Socket: {}.",
+                socket_path.display()
+            )
+        })??;
+        let protocol = hello
+            .get("protocol")
+            .cloned()
+            .and_then(|p| serde_json::from_value::<DaemonProtocolInfo>(p).ok())
+            .unwrap_or(DaemonProtocolInfo {
+                name: DAEMON_PROTOCOL_NAME.to_string(),
+                version: DAEMON_PROTOCOL_VERSION,
+            });
+        if protocol.name != DAEMON_PROTOCOL_NAME {
+            return Err(anyhow!(
+                "the daemon on {} speaks an unknown protocol \"{}\"",
+                socket_path.display(),
+                protocol.name
+            ));
+        }
+        // Envelope protocol version: the shared minimum.
+        let version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
+
         let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
         let (event_tx, event_rx) = mpsc::unbounded_channel::<DaemonClientEvent>();
+        for event in pre_hello_events {
+            let _ = event_tx.send(event);
+        }
         let retained_event_tx = event_tx.clone();
         // The supervisor reader's death signal: the retained event sender keeps
         // the event channel open after the reader exits, so a channel close can
         // never observe a supervisor socket loss.
         let (reader_dead_tx, reader_dead_rx) = tokio::sync::watch::channel(false);
-        let (hello_tx, hello_rx) = oneshot::channel::<Value>();
         let shared = Arc::new(Shared {
             pending: Mutex::new(HashMap::new()),
         });
@@ -377,12 +433,10 @@ impl DaemonClient {
             let _ = writer.shutdown().await;
         });
 
-        // Reader task: dispatch every inbound line; the handle is kept so
-        // handshake-failure paths can abort it.
-        let reader_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(reader_half);
+        // Reader task: continue reading from the existing `BufReader` so any
+        // buffered bytes trailing `daemon_hello` are dispatched in order.
+        tokio::spawn(async move {
             let mut line = String::new();
-            let mut hello_tx = Some(hello_tx);
             loop {
                 line.clear();
                 match reader.read_line(&mut line).await {
@@ -397,10 +451,7 @@ impl DaemonClient {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 match frame_type {
-                    "daemon_hello" => {
-                        let Some(tx) = hello_tx.take() else { continue };
-                        let _ = tx.send(value);
-                    }
+                    "daemon_hello" => {}
                     "response" => {
                         if let Ok(response) = serde_json::from_value::<DaemonResponse>(value) {
                             let id = response.id.clone().unwrap_or_default();
@@ -419,40 +470,6 @@ impl DaemonClient {
             let _ = reader_dead_tx.send(true);
             reader_shared.fail_pending("daemon_", "the daemon connection closed");
         });
-
-        // Hello handshake: the supervisor sends daemon_hello immediately on
-        // connect (TS `waitForHello`).
-        let hello = tokio::time::timeout(Duration::from_millis(HELLO_TIMEOUT_MS), hello_rx)
-            .await
-            .map_err(|_| {
-                reader_task.abort();
-                anyhow!(
-                    "Timed out after {HELLO_TIMEOUT_MS}ms waiting for the ReSec AI daemon handshake. Socket: {}.",
-                    socket_path.display()
-                )
-            })?
-            .map_err(|_| {
-                reader_task.abort();
-                anyhow!("the daemon connection closed before the handshake")
-            })?;
-        let protocol = hello
-            .get("protocol")
-            .cloned()
-            .and_then(|p| serde_json::from_value::<DaemonProtocolInfo>(p).ok())
-            .unwrap_or(DaemonProtocolInfo {
-                name: DAEMON_PROTOCOL_NAME.to_string(),
-                version: DAEMON_PROTOCOL_VERSION,
-            });
-        if protocol.name != DAEMON_PROTOCOL_NAME {
-            reader_task.abort();
-            return Err(anyhow!(
-                "the daemon on {} speaks an unknown protocol \"{}\"",
-                socket_path.display(),
-                protocol.name
-            ));
-        }
-        // Envelope protocol version: the shared minimum.
-        let version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
 
         Ok((
             DaemonClient {
@@ -855,5 +872,115 @@ impl DaemonClient {
         let (replacement, _) = mpsc::unbounded_channel::<String>();
         let writer = std::mem::replace(&mut self.writer, replacement);
         let _ = writer.send(String::new());
+    }
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn connect_fails_cleanly_when_peer_closes_before_hello() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = resec_types::platform::transport::bind_transport(&socket)
+            .await
+            .expect("bind");
+        let server = tokio::spawn(async move {
+            let stream = listener.accept().await.expect("accept");
+            drop(stream);
+        });
+
+        let error = DaemonClient::connect(&socket)
+            .await
+            .err()
+            .expect("peer closing before hello must fail");
+        let _ = server.await;
+        assert!(
+            error.to_string().contains("closed before the handshake"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_unknown_protocol_before_spawning_tasks() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = resec_types::platform::transport::bind_transport(&socket)
+            .await
+            .expect("bind");
+        let server = tokio::spawn(async move {
+            let stream = listener.accept().await.expect("accept");
+            let (_reader, mut writer) = stream.split();
+            let hello = json!({
+                "type": "daemon_hello",
+                "protocol": { "name": "other.proto", "version": 7 },
+                "clientId": "srv",
+                "serverCapabilities": [],
+            });
+            let mut line = serde_json::to_string(&hello).unwrap();
+            line.push('\n');
+            writer.write_all(line.as_bytes()).await.unwrap();
+            writer.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        });
+
+        let error = DaemonClient::connect(&socket)
+            .await
+            .err()
+            .expect("unknown protocol must fail");
+        let _ = server.await;
+        assert!(
+            error.to_string().contains("unknown protocol"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_preserves_buffered_event_immediately_following_hello() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = resec_types::platform::transport::bind_transport(&socket)
+            .await
+            .expect("bind");
+        let server = tokio::spawn(async move {
+            let stream = listener.accept().await.expect("accept");
+            let (_reader, mut writer) = stream.split();
+            let hello = json!({
+                "type": "daemon_hello",
+                "protocol": { "name": DAEMON_PROTOCOL_NAME, "version": DAEMON_PROTOCOL_VERSION },
+                "clientId": "srv",
+                "serverCapabilities": [],
+            });
+            let event = json!({
+                "type": "session_event",
+                "activeSessionId": "s1",
+                "event": { "type": "turn_end" },
+            });
+            let combined = format!(
+                "{}\n{}\n",
+                serde_json::to_string(&hello).unwrap(),
+                serde_json::to_string(&event).unwrap()
+            );
+            writer.write_all(combined.as_bytes()).await.unwrap();
+            writer.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        });
+
+        let (client, mut events) = DaemonClient::connect(&socket).await.unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("event timeout")
+            .expect("event received");
+        assert!(
+            matches!(
+                received,
+                DaemonClientEvent::SessionEvent { ref event, .. } if event["type"] == "turn_end"
+            ),
+            "unexpected buffered event: {received:?}"
+        );
+        client.close();
+        let _ = server.await;
     }
 }

@@ -76,9 +76,59 @@ impl DaemonLink {
         .await
         .map_err(|_| anyhow::anyhow!("timed out connecting to the daemon socket"))??;
         let (reader_half, writer_half) = stream.split();
+        let mut reader = BufReader::new(reader_half);
+        let mut pre_hello_frames = Vec::new();
+        // Finish `daemon_hello` before spawning reader/writer tasks so failed
+        // probes never leave detached writer shutdowns behind.
+        let hello = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => {
+                        return Err(anyhow::anyhow!(
+                            "the daemon connection closed before the handshake"
+                        ));
+                    }
+                    Ok(_) => {}
+                }
+                let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+                    continue;
+                };
+                match value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
+                    "daemon_hello" => return Ok(value),
+                    "response" => {
+                        if let Ok(response) = serde_json::from_value::<DaemonResponse>(value) {
+                            pre_hello_frames.push(LinkFrame::Response(response));
+                        }
+                    }
+                    "session_event" => pre_hello_frames.push(LinkFrame::Event(value)),
+                    "heartbeats_changed" => pre_hello_frames.push(LinkFrame::HeartbeatsChanged),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("the daemon did not send its handshake"))??;
+        let protocol = hello
+            .get("protocol")
+            .cloned()
+            .and_then(|p| serde_json::from_value::<DaemonProtocolInfo>(p).ok())
+            .unwrap_or(DaemonProtocolInfo {
+                name: DAEMON_PROTOCOL_NAME.to_string(),
+                version: DAEMON_PROTOCOL_VERSION,
+            });
+        let version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
+
         let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
         let (frame_tx, frame_rx) = mpsc::unbounded_channel::<LinkFrame>();
-        let (hello_tx, hello_rx) = oneshot::channel::<Value>();
+        for frame in pre_hello_frames {
+            let _ = frame_tx.send(frame);
+        }
         let pending: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<DaemonResponse>>>> =
             Arc::new(std::sync::Mutex::new(HashMap::new()));
         let closed: Arc<std::sync::atomic::AtomicBool> =
@@ -95,13 +145,11 @@ impl DaemonLink {
             }
             let _ = writer.shutdown().await;
         });
-        // The reader only classifies frames; the consumer loop below owns
-        // the ordering, so a turn's chunks always precede its boundary
-        // frames.
+        // The reader only classifies frames from the existing `BufReader` so any
+        // trailing bytes prefetched with `daemon_hello` stay in order; the consumer
+        // loop below owns turn-chunk ordering.
         tokio::spawn(async move {
-            let mut reader = BufReader::new(reader_half);
             let mut line = String::new();
-            let mut hello_tx = Some(hello_tx);
             loop {
                 line.clear();
                 match reader.read_line(&mut line).await {
@@ -116,14 +164,8 @@ impl DaemonLink {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                 {
-                    "daemon_hello" => {
-                        if let Some(tx) = hello_tx.take() {
-                            let _ = tx.send(value);
-                        }
-                    }
                     "response" => {
-                        let Ok(response) = serde_json::from_value::<DaemonResponse>(value.clone())
-                        else {
+                        let Ok(response) = serde_json::from_value::<DaemonResponse>(value) else {
                             continue;
                         };
                         let _ = frame_tx.send(LinkFrame::Response(response));
@@ -138,20 +180,6 @@ impl DaemonLink {
                 }
             }
         });
-
-        let hello = tokio::time::timeout(std::time::Duration::from_secs(3), hello_rx)
-            .await
-            .map_err(|_| anyhow::anyhow!("the daemon did not send its handshake"))?
-            .map_err(|_| anyhow::anyhow!("the daemon connection closed before the handshake"))?;
-        let protocol = hello
-            .get("protocol")
-            .cloned()
-            .and_then(|p| serde_json::from_value::<DaemonProtocolInfo>(p).ok())
-            .unwrap_or(DaemonProtocolInfo {
-                name: DAEMON_PROTOCOL_NAME.to_string(),
-                version: DAEMON_PROTOCOL_VERSION,
-            });
-        let version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
         Ok(DaemonLink {
             writer: line_tx,
             pending,
