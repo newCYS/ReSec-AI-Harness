@@ -37,7 +37,7 @@ stronger focus on sandboxed execution and durable sessions.
 
 | Area | Implemented today |
 |---|---|
-| **Workspace** | 15-crate Rust workspace, `unsafe_code = "forbid"`, pedantic Clippy, one-way crate layering enforced by `cargo xtask layers`, supply-chain and secrets gates. |
+| **Workspace** | 16-crate Rust workspace, `unsafe_code = "forbid"`, pedantic Clippy, one-way crate layering enforced by `cargo xtask layers`, supply-chain and secrets gates. |
 | **Providers** | Anthropic Messages, OpenAI Chat Completions and Responses, Azure OpenAI, Google Gemini, Vertex AI, AWS Bedrock, Mistral, plus OpenAI-compatible presets (OpenRouter, Ollama, LM Studio, vLLM, DeepSeek, Groq, Cerebras, Together, xAI). Streaming SSE, parallel tool calls, thinking levels, retries/failover, quota parking. |
 | **Auth** | API-key discovery, saved credential store, Google loopback PKCE, Anthropic, GitHub Copilot, OpenAI Codex, and xAI OAuth flows. |
 | **Models** | Live model catalog with cache, offline snapshot, transport pinning, and per-model prompt rules. Token and cost accounting with cached-token multipliers. |
@@ -47,8 +47,9 @@ stronger focus on sandboxed execution and durable sessions.
 | **Agents & commands** | Built-in `build`, `plan`, `general`, `explore`, `compaction`, `title`, and `summary` agents; markdown-defined agents, commands, and skills; `@name` subagent dispatch; `AGENTS.md`/`CLAUDE.md` instruction discovery. |
 | **Permissions** | Ordered last-match-wins allow/ask/deny rules, saved grants (global/project), shell resource scanning, workspace path guards, symlink containment, and never-unasked protections for sensitive paths and commands. |
 | **Sessions** | Append-only JSONL tree with branches, fork/clone/move, portable JSON bundle import/export (with secret/path redaction), static HTML export, per-turn git-object workspace snapshots (`/undo`/`/redo` and diffs), a durable `resec-agent` turn loop (parallel/sequential tools, max-steps wrap-up, steering/follow-up queues, abort), layered system-prompt/context assembly (`static prefix` + `dynamic tail`, agent/instruction/skill/MCP gating, `resec prompt`), threshold and manual compaction with non-destructive tool-result pruning and recoverable pre-compaction history, `/btw`-style side questions without mutating main session history, prompt inbox queueing, background runs, interrupted-execution restart, and single-flight run coordination, corruption-tolerant reads and repair, `v1→v3` migration, SQLite WAL index with FTS5 search and usage summaries, and auto-titling via the small model. |
-| **CLI** | `resec` interactive, `--print`, `--mode text\|json\|rpc\|acp\|daemon`, session resume/fork/export, usage statistics (`resec stats`), model and auth management, prompt layer dump, doctor, daemon and schedule commands. |
-| **TUI & daemon** | A ported ratatui TUI and a supervisor/worker daemon are present in the tree; their OpenCode-parity phase work (P05/P06) is still pending. |
+| **CLI** | `resec` interactive, `resec run` (standalone and `--attach`), `--print`, `--mode text\|json\|rpc\|acp\|daemon`, `resec serve`, `resec acp`, session resume/fork/export, usage statistics (`resec stats`), model and auth management, prompt layer dump, doctor, daemon and schedule commands. |
+| **Daemon, HTTP & ACP** | Multi-client session supervisor with worker-per-session isolation, cross-platform Unix sockets and Windows named pipes, crash recovery, reattach, `resec-server` OpenCode-compatible HTTP/SSE API (`/global/health`, `/doc` OpenAPI, `/session`, `/event`, Basic Auth, CORS), and hardened `resec acp` JSON-RPC transport. |
+| **TUI** | A ported ratatui TUI is present in the tree; its OpenCode-parity phase work (P06) is still pending. |
 
 ---
 
@@ -58,14 +59,18 @@ stronger focus on sandboxed execution and durable sessions.
                             resec (binary / composition root)
               ┌──────────────────────┼──────────────────────┐
               │                      │                      │
-          resec-tui             resec-cli             resec-daemon
-       terminal UI          commands, modes       supervisor + worker
-                                                       per session
-                                                          │
-                                                          ▼
-                                                    resec-core
-                                        session engine, prompts, skills,
-                                        commands, compaction, kernel
+          resec-tui             resec-cli             resec-server
+        terminal UI          commands, modes       HTTP/SSE, OpenAPI
+                                                            │
+                                                            ▼
+                                                      resec-daemon
+                                                 supervisor + worker
+                                                     per session
+                                                            │
+                                                            ▼
+                                                      resec-core
+                                          session engine, prompts, skills,
+                                          commands, compaction, kernel
               ┌───────────────┬───────────────┬───────────┴───────┬──────────────┐
               │               │               │                   │              │
          resec-agent     resec-tools     resec-config        resec-perm    resec-store
@@ -91,6 +96,7 @@ Dependency direction is one-way and checked in CI by `cargo xtask layers`.
 | `resec-tools` | Discrete OpenCode-parity tools and the tool registry. |
 | `resec-core` | Session engine, prompts, skills, instructions, commands, compaction, kernel. |
 | `resec-daemon` | Session supervisor, worker processes, wire protocol, ACP. |
+| `resec-server` | OpenCode-compatible HTTP/SSE server, OpenAPI docs, Basic Auth, and daemon bridge. |
 | `resec-tui` | Terminal UI. |
 | `resec-testkit` | Scripted faux provider harness and test fixtures. |
 | `resec-cli` | The `resec` binary and command surface. |
@@ -147,13 +153,21 @@ Then start the agent from any project directory:
 resec
 ```
 
-### Headless use
+### Headless & server use
 
 ```bash
-resec -p "Summarize the session storage design"
-resec --mode json -p "List the tools that can modify files"
+resec run "Summarize the session storage design"
+resec run --format json "List the tools that can modify files"
+resec -p "Run a single print prompt"
 resec --continue
 resec --resume <session-id>
+
+# Start the HTTP/SSE API server and attach from another terminal
+resec serve --port 4096
+resec run --attach http://127.0.0.1:4096 "Inspect the open session"
+
+# Start the JSON-RPC ACP server
+resec acp
 ```
 
 Inspect the assembled system prompt and its layer breakdown:
@@ -223,7 +237,7 @@ from the working directory upward, nearest file winning.
 ## Repository layout
 
 ```text
-crates/        Rust workspace (15 crates)
+crates/        Rust workspace (16 crates)
 xtask/         Build, architecture, and integrity gates
 vendor/        Patched crossterm (terminal input timeout fix)
 skills/        Bundled kernel skills
@@ -282,12 +296,12 @@ Contribution rules of thumb:
 | **P02** | OpenCode-parity toolset and sandboxed process runner | Complete |
 | **P03** | Config, agents, commands, instructions, permissions | Complete |
 | **P04** | Sessions, storage, revert/fork, compaction | Complete |
+| **P05** | Daemon supervisor contract, HTTP/SSE API, ACP, headless `resec run` | Complete |
 
 ### What remains
 
 | Phase | Remaining work |
 |---|---|
-| **P05** | Finish the daemon supervisor contract (worker-per-session, crash recovery, reattach), the OpenCode-compatible HTTP/SSE API, ACP, and headless `resec run`. |
 | **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View. |
 | **P07** | MCP manager and login, VCS/worktree integration, PTY sessions, formatters, and the plugin surface. |
 | **P08** | RLM core: Python REPL sidecar, persistent context variables, sub-agents as function calls, and the continual harness with `/refine`. |
@@ -301,7 +315,7 @@ Contribution rules of thumb:
 | **P16** | Product-grade OS sandboxes and structural verifier isolation (reward-hack resistance). |
 | **P17** | Benchmark tasksets, gold/no-op validation, parity diffs, hillclimbing, and the release pipeline. |
 
-Phases P05–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
+Phases P06–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
 chassis is not counted as complete until its phase verifier passes.
 
 ---
