@@ -184,6 +184,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         "stats" => handled_with_exit(crate::stats_command::run_stats_command(&rest)),
         "serve" => handled_with_exit(crate::serve_command::run_serve_command(&rest)),
         "acp" => rewrite_acp_command(&rest),
+        "run" => handled_with_exit(crate::run_command::run_command(&rest)),
         "factory" => handled_with_exit(crate::factory_command::run_factory_command(&rest)),
         "config" => {
             if !rest.is_empty() {
@@ -1195,5 +1196,34 @@ mod acp_dispatch_tests {
         assert!(format_top_level_help().contains("acp"));
         let help = format_command_help(&["acp"]).expect("acp command spec");
         assert!(help.contains("Agent Client Protocol"), "{help}");
+    }
+}
+
+#[cfg(test)]
+mod run_dispatch_tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn registers_run_help_and_rotates_leading_global_flags() {
+        assert!(format_top_level_help().contains("run"));
+        let help = format_command_help(&["run"]).expect("run command spec");
+        assert!(help.contains("--attach <url>"), "{help}");
+
+        for help_args in [
+            vec!["run", "--help"],
+            vec!["help", "run"],
+            vec!["--cwd", "/tmp", "run", "--help"],
+        ] {
+            let result = handle_public_command(&args(&help_args));
+            assert!(result.handled, "{help_args:?}");
+            assert_eq!(result.exit_code, None, "{help_args:?}");
+        }
     }
 }

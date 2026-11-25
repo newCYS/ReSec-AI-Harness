@@ -396,6 +396,33 @@ and prints the per-layer breakdown (cached static layers, then the dynamic tail)
         "--offline                 Disable startup network operations",
     ])
     .examples(&["acp", "acp --cwd /path/to/repo", "acp --no-session"]),
+    CommandSpec::new(
+        &["run"],
+        "run [options] [message...]",
+        "Run a headless prompt against a local session or an attached server",
+    )
+    .description(
+        "Executes a non-interactive prompt locally using the configured runtime, or attaches to \
+         a running `resec serve` HTTP/SSE server with `--attach <url>`.",
+    )
+    .options(&[
+        "-c, --continue            Continue the most recent session",
+        "-s, --session <id|path>   Resume a specific session",
+        "--fork                    Fork the continued/selected session before running",
+        "--format <default|json>   Output format (`default` text or `json` NDJSON events)",
+        "--agent <name>            Select a built-in or custom agent profile",
+        "-m, --model <selector>    Select a model (`provider/id` or `id`)",
+        "-f, --file <path>         Attach a file to the prompt (repeatable)",
+        "--title <title>           Set or update the session title",
+        "--attach <url>            Send the prompt to a running `resec serve` HTTP URL",
+        "--cwd <dir>               Use a specific working directory",
+        "--no-session              Run in-memory without saving a session file",
+    ])
+    .examples(&[
+        "run \"Summarize open TODOs\"",
+        "run --format json -f notes.md \"Review these notes\"",
+        "run --attach http://127.0.0.1:4096 --continue \"Follow up\"",
+    ]),
 ];
 
 /// Command names that once existed and now print removal guidance.

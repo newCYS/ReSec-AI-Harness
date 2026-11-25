@@ -47,6 +47,7 @@ pub(crate) mod prime_inference_login;
 pub mod prompt_command;
 pub(crate) mod provider_login;
 pub(crate) mod public_command;
+pub(crate) mod run_command;
 pub(crate) mod self_update;
 pub mod serve_command;
 pub(crate) mod session_export;
@@ -318,6 +319,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, String
             fork: parsed.fork.clone(),
             no_session: parsed.no_session,
             session_dir,
+            title: None,
             cwd_from_flag: parsed.cwd.is_some(),
         },
         messages: cli_messages,

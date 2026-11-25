@@ -588,6 +588,208 @@ pub(crate) async fn abort_session(state: &AppState, session_id: &str) -> Respons
     json_response(StatusCode::OK, &json!(true))
 }
 
+async fn fork_session_file_on_disk(
+    source_file: std::path::PathBuf,
+    target_cwd: String,
+    sessions_dir: std::path::PathBuf,
+) -> Result<std::path::PathBuf, Box<Response<ResponseBody>>> {
+    let join_res = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&sessions_dir).map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "fork_failed",
+                format!("Failed to create sessions directory: {error}"),
+            )
+        })?;
+        let mut source = resec_daemon::session_store::SessionFile::open(&source_file)
+            .map_err(|error| (StatusCode::BAD_REQUEST, "fork_failed", format!("{error:#}")))?;
+        if !target_cwd.trim().is_empty() {
+            source.header.cwd = target_cwd;
+        }
+        let path = if let Some(leaf_id) = source.leaf_id().map(str::to_string) {
+            let forked = source
+                .create_branched_file(&leaf_id, &sessions_dir)
+                .map_err(|error| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "fork_failed",
+                        format!("{error:#}"),
+                    )
+                })?;
+            forked.path
+        } else {
+            let source_str = source_file.to_string_lossy().to_string();
+            let depth = u32::try_from(source.header.rlm_depth.unwrap_or(0)).unwrap_or(0);
+            let mut empty_fork = resec_daemon::session_store::SessionFile::create(
+                &source.header.cwd,
+                Some(&source_str),
+                depth,
+            );
+            empty_fork.path = sessions_dir.join(resec_daemon::session_store::session_file_name(
+                empty_fork.session_id(),
+            ));
+            empty_fork.rewrite().map_err(|error| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "fork_failed",
+                    format!("{error:#}"),
+                )
+            })?;
+            empty_fork.path
+        };
+        Ok::<std::path::PathBuf, (StatusCode, &'static str, String)>(path)
+    })
+    .await;
+
+    match join_res {
+        Ok(Ok(path)) => Ok(path),
+        Ok(Err((status, code, message))) => Err(Box::new(error_response(status, code, &message))),
+        Err(error) => Err(Box::new(error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "fork_failed",
+            &format!("Fork task failed: {error}"),
+        ))),
+    }
+}
+
+async fn create_forked_worker_session(
+    state: &AppState,
+    forked_path: &std::path::Path,
+    directory: &str,
+    parsed: &Value,
+) -> Response<ResponseBody> {
+    let mut cfg = Map::new();
+    cfg.insert("cwd".to_string(), json!(directory));
+    cfg.insert(
+        "sessionDir".to_string(),
+        json!(state.config.effective_sessions_dir().to_string_lossy()),
+    );
+    for key in ["provider", "model", "script"] {
+        if let Some(value) = parsed.get(key) {
+            cfg.insert(key.to_string(), value.clone());
+        }
+    }
+    let requested_title = parsed
+        .get("title")
+        .or_else(|| parsed.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut create_cmd = Map::new();
+    create_cmd.insert("type".to_string(), json!("create"));
+    create_cmd.insert(
+        "sessionPath".to_string(),
+        json!(forked_path.to_string_lossy()),
+    );
+    create_cmd.insert("config".to_string(), Value::Object(cfg));
+    if let Some(title) = &requested_title {
+        create_cmd.insert("name".to_string(), json!(title));
+    }
+
+    let create_resp = match state
+        .bridge
+        .request(Value::Object(create_cmd), COMMAND_TIMEOUT)
+        .await
+    {
+        Ok(resp) => resp,
+        Err(error) => return bridge_failure_response(&error),
+    };
+    if create_resp.get("success").and_then(Value::as_bool) != Some(true) {
+        return daemon_failure_response(&create_resp);
+    }
+    let mut normalized = normalize_session_summary(&create_resp["data"], directory);
+    let new_id = normalized["id"].as_str().unwrap_or_default().to_string();
+    if let Some(title) = requested_title.filter(|title| {
+        !new_id.is_empty()
+            && normalized.get("title").and_then(Value::as_str) != Some(title.as_str())
+    }) {
+        let rename_resp = match state
+            .bridge
+            .request(
+                json!({
+                    "type": "rename",
+                    "activeSessionId": new_id,
+                    "name": title,
+                }),
+                COMMAND_TIMEOUT,
+            )
+            .await
+        {
+            Ok(resp) => resp,
+            Err(error) => return bridge_failure_response(&error),
+        };
+        if rename_resp.get("success").and_then(Value::as_bool) != Some(true) {
+            return daemon_failure_response(&rename_resp);
+        }
+        normalized["title"] = json!(title);
+    }
+    if !new_id.is_empty() {
+        let _ = state.bridge.ensure_attached(&new_id).await;
+    }
+    state.events.publish(ServerEvent::new(
+        "session.created",
+        json!({ "info": normalized }),
+    ));
+    json_response(StatusCode::OK, &normalized)
+}
+
+async fn fork_whole_session(
+    state: &AppState,
+    session_id: &str,
+    parsed: &Value,
+) -> Response<ResponseBody> {
+    let state_resp = match state
+        .bridge
+        .request(
+            json!({
+                "type": "get_state",
+                "activeSessionId": session_id,
+            }),
+            COMMAND_TIMEOUT,
+        )
+        .await
+    {
+        Ok(resp) => resp,
+        Err(error) => return bridge_failure_response(&error),
+    };
+    if state_resp.get("success").and_then(Value::as_bool) != Some(true) {
+        return daemon_failure_response(&state_resp);
+    }
+    let Some(source_file) = state_resp["data"]["sessionFile"]
+        .as_str()
+        .filter(|path| !path.trim().is_empty())
+        .map(std::path::PathBuf::from)
+    else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "session_unforkable",
+            "Session has no persisted file to fork",
+        );
+    };
+    let directory = parsed
+        .get("directory")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| state_resp["data"]["cwd"].as_str().filter(|s| !s.is_empty()))
+        .map_or_else(
+            || state.config.cwd.to_string_lossy().to_string(),
+            str::to_string,
+        );
+    let forked_path = match fork_session_file_on_disk(
+        source_file,
+        directory.clone(),
+        state.config.effective_sessions_dir(),
+    )
+    .await
+    {
+        Ok(path) => path,
+        Err(resp) => return *resp,
+    };
+    create_forked_worker_session(state, &forked_path, &directory, parsed).await
+}
+
 pub(crate) async fn fork_session(
     state: &AppState,
     session_id: &str,
@@ -599,11 +801,14 @@ pub(crate) async fn fork_session(
             return error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_body",
-                "Expected JSON body with 'messageID' or 'entryId'",
+                "Expected JSON body with 'messageID', 'entryId', or 'wholeSession'",
             )
         }
         Err(err) => return body_error_response(err),
     };
+    if parsed.get("wholeSession").and_then(Value::as_bool) == Some(true) {
+        return fork_whole_session(state, session_id, &parsed).await;
+    }
     let Some(entry_id) = parsed
         .get("messageID")
         .or_else(|| parsed.get("entryId"))

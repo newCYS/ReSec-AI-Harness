@@ -14,6 +14,8 @@ resec-daemon = { path = "../resec-daemon" }
 resec-server = { path = "../resec-server" }
 resec-tui = { path = "../resec-tui" }
 resec-telemetry = { path = "../resec-telemetry" }
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 uuid = { version = "1", features = ["v4", "v7"] }
 tokio = { workspace = true }
 anyhow = { workspace = true }
@@ -26,7 +28,6 @@ path = "src/main.rs"
 
 [dev-dependencies]
 tempfile = "3"
-base64 = "0.22"
 # The release-workflow test parses the CI workflow YAML and builds fixture
 # tarballs/manifests for the promote-job layout gates (the same versions the
 # workspace already resolves for resec-core's update/release seam).
@@ -45,7 +46,6 @@ url = "2"
 # `test-util` (tokio time pause) is test-only: the goal backoff-wake tests
 # drive the 10s/20s windows through the paused clock.
 tokio = { workspace = true, features = ["test-util"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 [lints.clippy]
 # resec-cli keeps its OWN lints table (not `workspace = true`): the
