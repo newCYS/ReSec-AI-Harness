@@ -3,11 +3,13 @@
 //! bash and the generic fallback use `ToolPanel`).
 
 pub mod bash;
+pub mod diff;
 pub mod generic;
 pub mod highlight;
 pub mod ipython;
 pub mod ipython_details;
 mod layout;
+pub mod opencode;
 
 use std::time::Instant;
 
@@ -115,6 +117,26 @@ pub fn working_icon(frame: usize) -> &'static str {
 /// Render one tool-call card through its tool shell. `show_images` (the
 /// `terminal.showImages` setting) renders metadata rows or `[Image: ...]`
 /// placeholders.
+fn is_opencode_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "read"
+            | "write"
+            | "edit"
+            | "patch"
+            | "glob"
+            | "grep"
+            | "webfetch"
+            | "websearch"
+            | "todowrite"
+            | "question"
+            | "skill"
+            | "subagent"
+            | "list_mcp_resources"
+            | "read_mcp_resource"
+    )
+}
+
 #[must_use]
 pub fn render_tool_card(
     card: &ToolCallCard,
@@ -128,7 +150,10 @@ pub fn render_tool_card(
         name if resec_types::ai::is_python_tool_name(name) => {
             ipython::render(card, frame, detail, theme, width, show_images)
         }
-        "bash" => bash::render(card, frame, detail, theme, width, show_images),
+        "bash" | "shell" => bash::render(card, frame, detail, theme, width, show_images),
+        name if is_opencode_tool_name(name) => {
+            opencode::render(card, frame, detail, theme, width, show_images)
+        }
         _ => generic::render(card, frame, detail, theme, width, show_images),
     }
 }
@@ -338,7 +363,10 @@ pub(crate) fn count_tool_card(
         name if resec_types::ai::is_python_tool_name(name) => {
             ipython::count(card, frame, detail, theme, width, show_images)
         }
-        "bash" => bash::count(card, frame, detail, theme, width, show_images),
+        "bash" | "shell" => bash::count(card, frame, detail, theme, width, show_images),
+        name if is_opencode_tool_name(name) => {
+            opencode::count(card, frame, detail, theme, width, show_images)
+        }
         _ => generic::count(card, frame, detail, theme, width, show_images),
     }
 }

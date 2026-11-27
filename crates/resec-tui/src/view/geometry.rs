@@ -216,6 +216,46 @@ mod tests {
             Just(serde_json::json!({})),
             Just(serde_json::json!({"command": null})),
             Just(serde_json::json!({"long": [1, 2, 3, 4], "unicode": "数据"})),
+            Just(serde_json::json!({
+                "path": "src/main.rs",
+                "offset": 10,
+                "limit": 40,
+                "content": "fn main() {\n    println!(\"hi\");\n}\n"
+            })),
+            Just(serde_json::json!({
+                "path": "src/lib.rs",
+                "oldString": "pub fn a() {}\npub fn b() {}\n",
+                "newString": "pub fn a() -> usize { 1 }\npub fn b() {}\n"
+            })),
+            Just(serde_json::json!({
+                "patchText": "*** Begin Patch\n*** Update File: a.rs\n@@\n-old\n+new\n*** End Patch"
+            })),
+            Just(serde_json::json!({
+                "pattern": "**/*.rs",
+                "path": "crates",
+                "include": "*.rs",
+                "url": "https://example.test/docs",
+                "format": "markdown",
+                "query": "rust async trait",
+                "providerID": "exa",
+                "id": "web2-recon",
+                "agent": "explore",
+                "description": "Find routes",
+                "prompt": "Search for handlers",
+                "sessionID": "ses_123",
+                "server": "docs",
+                "uri": "file:///README.md"
+            })),
+            Just(serde_json::json!({
+                "todos": [
+                    {"content": "Step one", "status": "completed"},
+                    {"content": "Step two", "status": "in_progress"},
+                    {"content": "Step three", "status": "pending"}
+                ],
+                "questions": [
+                    {"header": "Env", "question": "Target env?", "options": [{"label": "dev"}, {"label": "prod"}]}
+                ]
+            })),
             (
                 prop::sample::select(vec!["", "!", "%%bash\n"]),
                 markdown_text(),
@@ -246,6 +286,21 @@ mod tests {
             Just(
                 serde_json::json!({"diffs": [{"path": "x", "diff": "-x\n+y"}], "stdout": "Edited x"})
             ),
+            Just(serde_json::json!({
+                "diff": {
+                    "file": "crates/resec-tui/src/lib.rs",
+                    "patch": "--- a/lib.rs\n+++ b/lib.rs\n@@ -1,2 +1,2 @@\n-old line\n+new line\n context",
+                    "additions": 1,
+                    "deletions": 1,
+                    "status": "modified"
+                }
+            })),
+            Just(serde_json::json!({
+                "files": [
+                    {"file": "a.rs", "patch": "@@ -1 +1 @@\n-a\n+b", "additions": 1, "deletions": 1, "status": "modified"},
+                    {"file": "c.rs", "patch": "@@ -0,0 +1 @@\n+new", "additions": 1, "deletions": 0, "status": "added"}
+                ]
+            })),
             markdown_text().prop_map(|message| serde_json::json!({"sentAgentMessages": [
                 {"message": message, "deliveryStatus": "delivered", "receiverRole": "parent"},
                 {"id": "invalid"}]})),
@@ -258,7 +313,26 @@ mod tests {
                 "mimeType": "image/png"}),
         ]));
         (
-            prop::sample::select(vec!["bash", "ipython", "other"]),
+            prop::sample::select(vec![
+                "bash",
+                "shell",
+                "ipython",
+                "read",
+                "write",
+                "edit",
+                "patch",
+                "glob",
+                "grep",
+                "webfetch",
+                "websearch",
+                "todowrite",
+                "question",
+                "skill",
+                "subagent",
+                "list_mcp_resources",
+                "read_mcp_resource",
+                "other",
+            ]),
             args,
             prop::bool::weighted(0.75),
             any::<bool>(),
