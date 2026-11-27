@@ -1,6 +1,7 @@
 //! Shared application state, JSON/error response builders, and bounded request body reading.
 
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
@@ -13,7 +14,9 @@ use tokio_util::sync::CancellationToken;
 use crate::bridge::DaemonBridge;
 use crate::config::ServerConfig;
 use crate::events::EventBus;
+use resec_core::mcp::McpClientManager;
 
+pub(crate) mod mcp;
 pub(crate) mod meta;
 pub(crate) mod session;
 pub(crate) mod sse;
@@ -25,6 +28,7 @@ pub(crate) struct AppState {
     pub(crate) config: ServerConfig,
     pub(crate) bridge: DaemonBridge,
     pub(crate) events: EventBus,
+    pub(crate) mcp: Arc<McpClientManager>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) version: &'static str,
 }

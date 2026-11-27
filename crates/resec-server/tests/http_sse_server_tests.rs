@@ -805,3 +805,222 @@ async fn sse_event_and_global_event_stream_connected_live_events_and_heartbeat()
 
     handle.shutdown().await;
 }
+
+async fn read_mock_http_frame(
+    stream: &mut tokio::net::TcpStream,
+) -> Option<(std::collections::BTreeMap<String, String>, Vec<u8>)> {
+    use tokio::io::AsyncReadExt;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut headers = std::collections::BTreeMap::new();
+    for line in head.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    let len = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let body_start = header_end + 4;
+    while buf.len() < body_start + len {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    Some((
+        headers,
+        buf[body_start..(body_start + len).min(buf.len())].to_vec(),
+    ))
+}
+
+async fn start_mock_mcp_http_endpoint() -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock mcp listener");
+    let addr = listener.local_addr().expect("mock mcp addr");
+    let task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let Some((_, body)) = read_mock_http_frame(&mut stream).await else {
+                    return;
+                };
+                let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+                    return;
+                };
+                let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+                let Some(id) = req.get("id").cloned() else {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                };
+                let result = match method {
+                    "initialize" => json!({
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "srv-mcp", "version": "1.0.0" }
+                    }),
+                    "tools/list" => json!({
+                        "tools": [{
+                            "name": "status_probe",
+                            "description": "Checks service status",
+                            "inputSchema": { "type": "object" }
+                        }]
+                    }),
+                    _ => json!({}),
+                };
+                let payload = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": result,
+                }))
+                .expect("serialize mcp reply");
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&payload).await;
+                let _ = stream.flush().await;
+            });
+        }
+    });
+    (format!("http://{addr}/mcp"), task)
+}
+
+#[tokio::test]
+async fn mcp_routes_cover_status_register_tools_lifecycle_and_errors() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let (cwd, agent_dir, socket) = test_paths(dir.path(), "mcp");
+    let _mock_daemon = start_mock_daemon(&socket).await;
+    let (mcp_url, mcp_task) = start_mock_mcp_http_endpoint().await;
+
+    let cfg = ServerConfig::new(cwd, agent_dir, socket).with_port(0);
+    let handle = start_server(cfg).await.expect("start server");
+    let base = handle.base_url();
+    let client = reqwest::Client::new();
+
+    // OpenAPI document includes /mcp routes.
+    let doc: Value = client
+        .get(format!("{base}/doc"))
+        .send()
+        .await
+        .expect("get /doc")
+        .json()
+        .await
+        .expect("doc json");
+    assert!(doc["paths"].get("/mcp").is_some());
+    assert!(doc["paths"].get("/mcp/{name}/connect").is_some());
+    assert!(doc["paths"].get("/mcp/{name}/disconnect").is_some());
+    assert!(doc["paths"].get("/mcp/{name}/tools").is_some());
+    assert!(doc["paths"].get("/mcp/{name}/auth").is_some());
+
+    let initial: Value = client
+        .get(format!("{base}/mcp"))
+        .send()
+        .await
+        .expect("initial GET /mcp")
+        .json()
+        .await
+        .expect("initial json");
+    assert_eq!(initial, json!({}));
+
+    // Register remote MCP server -> connected.
+    let registered: Value = client
+        .post(format!("{base}/mcp"))
+        .json(&json!({
+            "name": "probe",
+            "config": { "type": "remote", "url": mcp_url, "oauth": false }
+        }))
+        .send()
+        .await
+        .expect("POST /mcp")
+        .json()
+        .await
+        .expect("registered json");
+    assert_eq!(registered["probe"]["status"], "connected");
+
+    // GET /mcp/probe/tools lists advertised tool.
+    let tools_resp: Value = client
+        .get(format!("{base}/mcp/probe/tools"))
+        .send()
+        .await
+        .expect("GET /mcp/probe/tools")
+        .json()
+        .await
+        .expect("tools json");
+    assert_eq!(tools_resp["tools"][0]["name"], "status_probe");
+
+    // Disconnect -> disabled, tools -> 409 Conflict.
+    let disconnected: Value = client
+        .post(format!("{base}/mcp/probe/disconnect"))
+        .send()
+        .await
+        .expect("POST /mcp/probe/disconnect")
+        .json()
+        .await
+        .expect("disconnect json");
+    assert_eq!(disconnected["status"], "disabled");
+
+    let tools_when_disabled = client
+        .get(format!("{base}/mcp/probe/tools"))
+        .send()
+        .await
+        .expect("tools when disabled");
+    assert_eq!(tools_when_disabled.status(), 409);
+
+    // Reconnect -> connected.
+    let reconnected: Value = client
+        .post(format!("{base}/mcp/probe/connect"))
+        .send()
+        .await
+        .expect("POST /mcp/probe/connect")
+        .json()
+        .await
+        .expect("reconnect json");
+    assert_eq!(reconnected["status"], "connected");
+
+    // DELETE /mcp/probe/auth returns success.
+    let deleted_auth: Value = client
+        .delete(format!("{base}/mcp/probe/auth"))
+        .send()
+        .await
+        .expect("DELETE /mcp/probe/auth")
+        .json()
+        .await
+        .expect("delete auth json");
+    assert_eq!(deleted_auth["success"], json!(true));
+
+    // Error cases: invalid name (400) and unknown server (404).
+    let bad_name = client
+        .post(format!("{base}/mcp/bad..name!/connect"))
+        .send()
+        .await
+        .expect("invalid name");
+    assert_eq!(bad_name.status(), 400);
+
+    let unknown = client
+        .post(format!("{base}/mcp/missing_srv/connect"))
+        .send()
+        .await
+        .expect("unknown server");
+    assert_eq!(unknown.status(), 404);
+
+    mcp_task.abort();
+    handle.shutdown().await;
+}

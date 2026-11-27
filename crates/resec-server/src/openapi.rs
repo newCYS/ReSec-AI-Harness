@@ -45,6 +45,22 @@ pub(crate) fn openapi_document(version: &str) -> Value {
             "/agent": {
                 "get": { "summary": "Configured agents" }
             },
+            "/mcp": {
+                "get": { "summary": "List MCP server statuses" },
+                "post": { "summary": "Add or update an MCP server configuration" }
+            },
+            "/mcp/{name}/connect": {
+                "post": { "summary": "Connect an MCP server" }
+            },
+            "/mcp/{name}/disconnect": {
+                "post": { "summary": "Disconnect an MCP server" }
+            },
+            "/mcp/{name}/tools": {
+                "get": { "summary": "List tools exposed by a connected MCP server" }
+            },
+            "/mcp/{name}/auth": {
+                "delete": { "summary": "Remove stored OAuth or token credentials for an MCP server" }
+            },
             "/session": {
                 "get": { "summary": "List active (or all) sessions" },
                 "post": { "summary": "Create a new session" }

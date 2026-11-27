@@ -8,7 +8,7 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::auth::{apply_cors_headers, check_basic_auth, resolve_cors_origin};
 use crate::routes::{
-    error_response, meta, no_content_response, session, sse, AppState, ResponseBody,
+    error_response, mcp, meta, no_content_response, session, sse, AppState, ResponseBody,
 };
 
 fn decode_path_segment(raw: &str) -> Option<String> {
@@ -70,6 +70,28 @@ async fn dispatch_session_route(
     }
 }
 
+async fn dispatch_mcp_route(
+    state: &AppState,
+    method: &Method,
+    raw_name: &str,
+    action: &str,
+) -> Response<ResponseBody> {
+    let Some(name) = decode_path_segment(raw_name) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_mcp_name",
+            "Invalid MCP server name",
+        );
+    };
+    match (method, action) {
+        (&Method::POST, "connect") => mcp::connect_mcp(state, &name).await,
+        (&Method::POST, "disconnect") => mcp::disconnect_mcp(state, &name).await,
+        (&Method::GET, "tools") => mcp::list_mcp_tools(state, &name).await,
+        (&Method::DELETE, "auth") => mcp::remove_mcp_auth(state, &name).await,
+        _ => error_response(StatusCode::NOT_FOUND, "not_found", "Unknown endpoint"),
+    }
+}
+
 async fn dispatch_route(state: &AppState, req: Request<Bytes>) -> Response<ResponseBody> {
     let (parts, body) = req.into_parts();
     let method = parts.method;
@@ -92,6 +114,11 @@ async fn dispatch_route(state: &AppState, req: Request<Bytes>) -> Response<Respo
         (&Method::GET, ["config"]) => meta::config_get(state),
         (&Method::GET, ["config", "providers"] | ["provider"]) => meta::providers_list(state),
         (&Method::GET, ["agent"]) => meta::agents_list(state),
+        (&Method::GET, ["mcp"]) => mcp::list_mcp(state).await,
+        (&Method::POST, ["mcp"]) => mcp::add_mcp(state, &body).await,
+        (method, ["mcp", raw_name, action]) => {
+            dispatch_mcp_route(state, method, raw_name, action).await
+        }
         (&Method::GET, ["event"]) => sse::stream_events(state, false),
         (&Method::GET, ["session"]) => session::list_sessions(state, query).await,
         (&Method::POST, ["session"]) => session::create_session(state, &headers, &body).await,

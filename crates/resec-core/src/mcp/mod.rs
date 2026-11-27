@@ -6,6 +6,8 @@ mod catalog_plugin_views;
 mod catalog_schema;
 mod catalog_status_views;
 mod catalog_views;
+pub mod client;
+pub mod client_manager;
 mod connection_store;
 mod fetch_lane;
 mod local_catalog;
@@ -24,6 +26,11 @@ pub use catalog_plugin_views::{McpCredentialView, API_KEY_CREDENTIALS};
 pub use catalog_views::{
     mcp_credential_field_prompt_label, mcp_paste_credential, McpPasteCredential,
 };
+pub use client::{
+    McpClient, McpClientError, McpPromptInfo, McpPromptResult, McpServerInfo, McpToolCallResult,
+    McpToolInfo, DEFAULT_CALL_TIMEOUT, DEFAULT_PROTOCOL_VERSION, DEFAULT_STARTUP_TIMEOUT,
+};
+pub use client_manager::{is_valid_mcp_server_name, McpClientManager, McpServerSpec, McpStatus};
 pub use fetch_lane::{spawn_hourly_plugins_refresh, startup_plugins_refresh};
 pub use login::{wire_begin_login, McpLoginContext, McpOAuth};
 pub use manager_catalog::{

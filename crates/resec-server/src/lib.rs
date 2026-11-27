@@ -27,11 +27,15 @@ pub use events::ServerEvent;
 
 use bridge::DaemonBridge;
 use events::EventBus;
+use resec_config::{discover_and_load, DiscoveryOptions};
+use resec_core::auth::AuthStorage;
+use resec_core::mcp::{McpClientManager, McpOAuth};
 use routes::AppState;
 
 /// Running HTTP/SSE server handle. Dropping it signals shutdown.
 pub struct ServerHandle {
     addr: SocketAddr,
+    mcp: Arc<McpClientManager>,
     shutdown: CancellationToken,
     accept_task: Option<JoinHandle<()>>,
 }
@@ -49,9 +53,10 @@ impl ServerHandle {
         format!("http://{}", self.addr)
     }
 
-    /// Stop accepting new connections, close active SSE streams, and await the listener task.
+    /// Stop accepting new connections, close active SSE streams and MCP transports, and await the listener task.
     pub async fn shutdown(mut self) {
         self.shutdown.cancel();
+        self.mcp.shutdown().await;
         if let Some(handle) = self.accept_task.take() {
             let _ = handle.await;
         }
@@ -78,11 +83,24 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 
     let events = EventBus::new();
     let bridge = DaemonBridge::new(config.daemon_socket.clone(), events.clone());
+    let auth = Arc::new(tokio::sync::Mutex::new(AuthStorage::create_with_oauth(
+        &config.agent_dir,
+        Arc::new(McpOAuth::new()),
+    )));
+    let mcp = Arc::new(McpClientManager::new(config.cwd.clone(), Some(auth)));
+    let discovery_options = DiscoveryOptions::from_process_env(&config.cwd);
+    if let Ok(discovered) = discover_and_load(&discovery_options) {
+        if let Some(mcp_cfg) = &discovered.config.mcp {
+            mcp.register_config(mcp_cfg).await;
+        }
+    }
+
     let shutdown = CancellationToken::new();
     let state = Arc::new(AppState {
         config,
         bridge,
         events,
+        mcp: Arc::clone(&mcp),
         shutdown: shutdown.clone(),
         version: env!("CARGO_PKG_VERSION"),
     });
@@ -107,6 +125,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
 
     Ok(ServerHandle {
         addr,
+        mcp,
         shutdown,
         accept_task: Some(accept_task),
     })
