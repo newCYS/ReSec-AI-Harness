@@ -100,9 +100,9 @@ pub fn sanitize_worktree_slug(raw: &str) -> Result<String, WorktreeError> {
             "worktree name cannot contain `..`".to_string(),
         ));
     }
-    if trimmed.starts_with('.') || trimmed.starts_with('-') {
+    if trimmed.starts_with('.') || trimmed.starts_with('-') || trimmed.ends_with('.') {
         return Err(WorktreeError::InvalidInput(
-            "worktree name cannot start with `.` or `-`".to_string(),
+            "worktree name cannot start with `.` or `-`, or end with `.`".to_string(),
         ));
     }
     if !trimmed
@@ -148,10 +148,15 @@ pub fn validate_branch_name(raw: &str) -> Result<String, WorktreeError> {
             "invalid git branch name `{branch}`"
         )));
     }
-    if branch
-        .split('/')
-        .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
-    {
+    if branch.split('/').any(|seg| {
+        seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.starts_with('.')
+            || Path::new(seg)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
+    }) {
         return Err(WorktreeError::InvalidInput(format!(
             "invalid git branch segment in `{branch}`"
         )));

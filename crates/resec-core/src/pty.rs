@@ -519,8 +519,20 @@ impl PtyManager {
             let Some(pipe) = guard.as_mut() else {
                 return Err(PtyError::AlreadyExited(id_owned));
             };
-            pipe.write_all(&payload)?;
-            pipe.flush()?;
+            if let Err(err) = pipe.write_all(&payload) {
+                return Err(if err.kind() == std::io::ErrorKind::BrokenPipe {
+                    PtyError::AlreadyExited(id_owned)
+                } else {
+                    PtyError::Io(err)
+                });
+            }
+            if let Err(err) = pipe.flush() {
+                return Err(if err.kind() == std::io::ErrorKind::BrokenPipe {
+                    PtyError::AlreadyExited(id_owned)
+                } else {
+                    PtyError::Io(err)
+                });
+            }
             Ok(())
         })
         .await
@@ -596,6 +608,27 @@ impl PtyManager {
             .get(id)
             .cloned()
             .ok_or_else(|| PtyError::NotFound(id.to_string()))
+    }
+}
+
+impl Drop for PtyManager {
+    fn drop(&mut self) {
+        let handles: Vec<Arc<PtySessionHandle>> = {
+            let mut map = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            map.drain().map(|(_, handle)| handle).collect()
+        };
+        for handle in handles {
+            handle.monitor_cancel.cancel();
+            {
+                let mut stdin_guard = handle.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                drop(stdin_guard.take());
+            }
+            let mut proc_guard = handle
+                .process
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            drop(proc_guard.take());
+        }
     }
 }
 

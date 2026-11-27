@@ -164,8 +164,16 @@ pub(crate) async fn write_pty_input(
             );
         }
     };
-    let payload_bytes = if let Some(b64) = req.data_base64 {
-        match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+    let payload_bytes = match (req.data, req.data_base64) {
+        (Some(_), Some(_)) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_pty_request",
+                "Request must provide either `data` or `dataBase64`, not both",
+            );
+        }
+        (None, Some(b64)) => match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes())
+        {
             Ok(bytes) => bytes,
             Err(err) => {
                 return error_response(
@@ -174,15 +182,15 @@ pub(crate) async fn write_pty_input(
                     &format!("Invalid base64 PTY input: {err}"),
                 );
             }
+        },
+        (Some(text), None) => text.into_bytes(),
+        (None, None) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_pty_request",
+                "Request must provide `data` or `dataBase64`",
+            );
         }
-    } else if let Some(text) = req.data {
-        text.into_bytes()
-    } else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_pty_request",
-            "Request must provide `data` or `dataBase64`",
-        );
     };
 
     match state.pty.write_input(id, &payload_bytes).await {

@@ -109,7 +109,9 @@ async fn vcs_inspects_non_git_unborn_committed_detached_status_and_diff() {
 async fn worktree_lifecycle_enforces_containment_start_command_reset_and_remove() {
     assert!(sanitize_worktree_slug("../escape").is_err());
     assert!(sanitize_worktree_slug(".hidden").is_err());
+    assert!(sanitize_worktree_slug("trail.").is_err());
     assert!(sanitize_worktree_slug("bad/name").is_err());
+    assert!(resec_core::worktree::validate_branch_name("feat.lock/sub").is_err());
 
     let dir = tempfile::TempDir::new().expect("tempdir");
     let repo = dir.path().join("repo");

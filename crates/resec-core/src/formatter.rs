@@ -255,7 +255,7 @@ impl FormatterRegistry {
         };
 
         validate_spec_for_run(spec)?;
-        let (program, args) = build_command_argv(&spec.command, &resolved)?;
+        let (program, args) = build_command_argv(&spec.command, &resolved, &self.workspace_cwd)?;
         let env = spec.environment.clone();
         let cwd = self.workspace_cwd.clone();
         let formatter_name = spec.name.clone();
@@ -454,13 +454,20 @@ fn validate_spec_for_run(spec: &FormatterSpec) -> Result<(), FormatterError> {
 fn build_command_argv(
     command: &[String],
     file_path: &Path,
+    workspace_cwd: &Path,
 ) -> Result<(OsString, Vec<OsString>), FormatterError> {
     let Some((raw_program, raw_args)) = command.split_first() else {
         return Err(FormatterError::InvalidInput(
             "formatter command cannot be empty".to_string(),
         ));
     };
-    let program = OsString::from(raw_program);
+    let prog_path = Path::new(raw_program);
+    let program =
+        if !prog_path.is_absolute() && (raw_program.contains('/') || raw_program.contains('\\')) {
+            workspace_cwd.join(prog_path).into_os_string()
+        } else {
+            OsString::from(raw_program)
+        };
     let file_str = file_path.to_string_lossy();
     let mut args = Vec::with_capacity(raw_args.len() + 1);
     let mut substituted = false;
