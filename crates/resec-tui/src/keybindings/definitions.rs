@@ -313,6 +313,11 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
         "app.model.cycleBackward",
         def!(&["shift+alt+m"], "Cycle to the previous scoped model"),
     ),
+    ("app.agent.select", def!(&[], "Open agent selector")),
+    (
+        "app.agent.cycleForward",
+        def!(&["shift+tab"], "Cycle primary agent"),
+    ),
     (
         "app.tools.expand",
         def!(&["ctrl+o"], "Cycle conversation detail", scope "editor"),

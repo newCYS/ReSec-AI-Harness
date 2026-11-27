@@ -423,7 +423,14 @@ impl SessionUi {
             .map(|picker| picker.handle_key(&id, view.editor.keybindings()));
         match action {
             Some(ChoicePickerAction::None) | None => {}
-            Some(ChoicePickerAction::Cancel) => {
+            Some(ChoicePickerAction::PreviewTheme { name }) => {
+                view.theme = crate::app::load_theme(&name);
+                self.dirty = true;
+            }
+            Some(ChoicePickerAction::Cancel { restore_theme }) => {
+                if let Some(original) = restore_theme {
+                    view.theme = crate::app::load_theme(&original);
+                }
                 view.choice_picker = None;
                 self.dirty = true;
             }
@@ -432,6 +439,8 @@ impl SessionUi {
                 self.dirty = true;
                 match purpose {
                     ChoicePurpose::Effort => self.apply_thinking_level(&key, view).await,
+                    ChoicePurpose::Agent => self.apply_agent_selection(&key, view),
+                    ChoicePurpose::Theme { .. } => self.apply_theme_selection(&key, view),
                 }
             }
         }
@@ -761,6 +770,31 @@ impl SessionUi {
                 .await;
             return Ok(());
         }
+        if view.editor.keybindings().matches(&id, "app.agent.select") {
+            view.editor.cancel_autocomplete();
+            view.choice_picker = Some(crate::choice_picker::ChoicePicker::agent(
+                &self.available_agents,
+                self.active_agent.as_deref(),
+            ));
+            self.picker_restored_draft = true;
+            self.track_menu_opened("agent", "shortcut");
+            self.dirty = true;
+            return Ok(());
+        }
+        if view
+            .editor
+            .keybindings()
+            .matches(&id, "app.agent.cycleForward")
+        {
+            if let Some(next) = crate::agent_picker::cycle_primary_agent(
+                &self.available_agents,
+                self.active_agent.as_deref(),
+                true,
+            ) {
+                self.apply_agent_selection(&next, view);
+            }
+            return Ok(());
+        }
         if view.editor.keybindings().matches(&id, "app.tools.expand") {
             self.cycle_detail(view);
             return Ok(());
@@ -1073,6 +1107,8 @@ pub(crate) fn opening_echo_key_claimed(
         || kb.matches(id, "app.model.select")
         || kb.matches(id, "app.model.cycleForward")
         || kb.matches(id, "app.model.cycleBackward")
+        || kb.matches(id, "app.agent.select")
+        || kb.matches(id, "app.agent.cycleForward")
         || kb.matches(id, "app.tools.expand")
         || kb.matches(id, "app.subagents.focus")
         || kb.matches(id, "app.editor.external")

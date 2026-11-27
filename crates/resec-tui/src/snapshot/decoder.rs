@@ -11,6 +11,8 @@ use super::{
 pub enum TurnUpdate {
     /// `agent_start` / `turn_start`.
     TurnStarted,
+    /// `agent_changed` / `agent.changed`: active agent switched cleanly.
+    AgentChanged { agent: String },
     /// `session_info_changed`: the session display name (cleared when
     /// the event carries none).
     SessionInfoChanged { name: Option<String> },
@@ -204,6 +206,12 @@ pub fn event_to_update(event: &Value) -> Option<TurnUpdate> {
                 .map(str::to_string),
         }),
         "agent_start" | "turn_start" => Some(TurnUpdate::TurnStarted),
+        "agent_changed" | "agent.changed" => {
+            let src = event_request_source(event);
+            lookup_str(src, event, &["agent", "agentId", "agentID", "agent_id"])
+                .map(|agent| TurnUpdate::AgentChanged { agent })
+                .or(Some(TurnUpdate::StatusUpdate))
+        }
         // Every attached client re-reads the session display name.
         "session_info_changed" => Some(TurnUpdate::SessionInfoChanged {
             name: event
@@ -828,6 +836,22 @@ mod prompt_tests {
             Some(TurnUpdate::QuestionReplied {
                 request_id: "q-1".to_string(),
                 cancelled: true,
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_agent_changed_events() {
+        assert_eq!(
+            event_to_update(&json!({ "type": "agent_changed", "agent": "plan" })),
+            Some(TurnUpdate::AgentChanged {
+                agent: "plan".to_string(),
+            })
+        );
+        assert_eq!(
+            event_to_update(&json!({ "type": "agent.changed", "agentId": "build" })),
+            Some(TurnUpdate::AgentChanged {
+                agent: "build".to_string(),
             })
         );
     }

@@ -840,3 +840,29 @@ fn detail_status_label() {
         "Expanded mode (Ctrl+O to collapse)"
     );
 }
+
+#[test]
+fn tray_renders_active_agent_badge_ahead_of_model_when_set() {
+    let bare = ChromeState {
+        model_id: Some("faux-1".to_string()),
+        ..Default::default()
+    };
+    let bare_text: String = render_tray(&bare, &theme(), 80)
+        .iter()
+        .map(|s| s.content.as_str())
+        .collect();
+    assert!(!bare_text.contains("plan"));
+    assert!(bare_text.contains("faux-1"));
+
+    let with_agent = ChromeState {
+        active_agent: Some("plan".to_string()),
+        model_id: Some("faux-1".to_string()),
+        ..Default::default()
+    };
+    let agent_line = render_tray(&with_agent, &theme(), 80);
+    let agent_text: String = agent_line.iter().map(|s| s.content.as_str()).collect();
+    let plan_pos = agent_text.find("plan").expect("plan badge");
+    let model_pos = agent_text.find("faux-1").expect("model id");
+    assert!(plan_pos < model_pos, "{agent_text}");
+    assert!(agent_text.contains("plan \u{00b7} faux-1"), "{agent_text}");
+}

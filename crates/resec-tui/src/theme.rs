@@ -897,7 +897,7 @@ mod tests {
 
     #[test]
     fn soft_selection_reads_off_the_editor_surface() {
-        for name in ["prime", "dark", "light"] {
+        for name in resec_types::themes::BUILTIN_THEME_NAMES {
             for mode in [ColorMode::TrueColor, ColorMode::Color256] {
                 let theme = Theme::builtin(name, mode);
                 let wash = theme

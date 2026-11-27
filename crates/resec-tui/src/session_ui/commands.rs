@@ -217,6 +217,63 @@ impl SessionUi {
                     }
                 }
             }
+            "agent" => {
+                match crate::agent_picker::agent_command(
+                    &self.available_agents,
+                    self.active_agent.as_deref(),
+                    &resolved.args,
+                ) {
+                    crate::agent_picker::AgentCommandOutcome::Open(picker) => {
+                        view.choice_picker = Some(picker);
+                        self.track_feature_outcome("agent", "initiated", None);
+                    }
+                    crate::agent_picker::AgentCommandOutcome::Apply { id } => {
+                        self.apply_agent_selection(&id, view);
+                    }
+                    crate::agent_picker::AgentCommandOutcome::Unknown {
+                        requested,
+                        available,
+                    } => {
+                        view.push_entry(ChatEntry::Status {
+                            text: format!(
+                                "\u{26a0} Error: Unknown agent '{requested}'. Available: {}",
+                                available.join(", ")
+                            ),
+                            kind: StatusKind::Error,
+                        });
+                        self.dirty = true;
+                    }
+                }
+            }
+            "theme" => {
+                let themes = crate::app::available_theme_names();
+                let current = self
+                    .client_settings
+                    .as_ref()
+                    .and_then(|settings| settings.theme())
+                    .unwrap_or_else(|| "prime".to_string());
+                let requested = resolved.args.trim();
+                if requested.is_empty() {
+                    view.choice_picker =
+                        Some(crate::choice_picker::ChoicePicker::theme(&themes, &current));
+                    self.track_feature_outcome("theme", "initiated", None);
+                } else if let Some(matched) = themes
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(requested))
+                    .cloned()
+                {
+                    self.apply_theme_selection(&matched, view);
+                } else {
+                    view.push_entry(ChatEntry::Status {
+                        text: format!(
+                            "\u{26a0} Error: Unknown theme '{requested}'. Available: {}",
+                            themes.join(", ")
+                        ),
+                        kind: StatusKind::Error,
+                    });
+                    self.dirty = true;
+                }
+            }
             "tree" => {
                 if resolved.args.is_empty() {
                     self.track_feature_outcome("tree", "initiated", None);

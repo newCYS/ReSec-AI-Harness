@@ -104,6 +104,8 @@ impl SessionUi {
             pending_model: None,
             pending_model_provider: None,
             pending_thinking_suffix: None,
+            active_agent: None,
+            available_agents: crate::agent_picker::builtin_primary_agents(),
             pending_queue: None,
             queue_selection: crate::queued::QueueSelection::default(),
             context: None,
@@ -475,6 +477,7 @@ impl SessionUi {
         self.pending_model = reconstructed.model_id;
         self.pending_model_provider = reconstructed.model_provider;
         self.pending_thinking_suffix = reconstructed.thinking_suffix;
+        self.active_agent = reconstructed.active_agent;
         // The tray's context usage follows the attach snapshot (TS
         // `createAgentConnectionState` carries `contextUsage`, and TS's
         // open path never blocks its first frame on a `getSessionStats`
@@ -614,6 +617,7 @@ impl SessionUi {
             view.chrome.model_id = Some(model);
             view.chrome.model_provider = self.pending_model_provider.take();
         }
+        view.chrome.active_agent.clone_from(&self.active_agent);
         // The tray badge mirrors the session-scoped tier on every rebuild: an
         // attach that reports no tier clears the previous session's badge.
         view.chrome.service_tier.clone_from(&self.service_tier);

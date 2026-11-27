@@ -47,6 +47,8 @@ pub struct ChromeState {
     pub cwd: String,
     /// Current model id (splash `model` line; `None` hides the line).
     pub model_id: Option<String>,
+    /// Active primary agent badge rendered ahead of the model label in the tray.
+    pub active_agent: Option<String>,
     /// The current model's provider: two providers can carry the same id,
     /// so only the provider disambiguates the picker's match.
     pub model_provider: Option<String>,
@@ -521,6 +523,14 @@ pub fn render_tray_with_hint(
         }
     }
     let mut right: Line = Vec::new();
+    if let Some(agent) = state
+        .active_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        right.push(theme.fg_span(ThemeColor::Accent, agent.to_string()));
+    }
     if let Some(model) = &state.model_id {
         let mut label = model.clone();
         if let Some(suffix) = &state.thinking_suffix {

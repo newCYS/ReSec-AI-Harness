@@ -256,11 +256,8 @@ impl SessionUi {
             // No settings seam: the tier row reads "default", never a blank value.
             values.default_service_tier = "default".to_string();
         }
-        // This surface ships the builtin themes.
-        values.available_themes = resec_types::themes::BUILTIN_THEME_NAMES
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        // This surface ships built-in and ~/.resec/themes custom themes.
+        values.available_themes = crate::app::available_theme_names();
         let rows = crate::settings_menu::settings_menu_rows(&values);
         view.settings_menu = Some(crate::settings_menu::SettingsMenu::new(rows));
         self.track_menu_opened("settings", "command");
@@ -571,6 +568,36 @@ impl SessionUi {
                 self.error_row(&format!("Unknown setting: {other}"), view);
             }
         }
+    }
+
+    /// Persist and activate the selected color theme.
+    pub(super) fn apply_theme_selection(&mut self, name: &str, view: &mut AgentView) {
+        if let Some(settings) = &self.client_settings {
+            if let Err(error) = settings.set_theme(name) {
+                self.error_row(&format!("{error:#}"), view);
+                return;
+            }
+        }
+        view.theme = crate::app::load_theme(name);
+        self.note(&format!("Theme set to {name}"), view);
+        self.dirty = true;
+    }
+
+    /// Activate a primary agent id, update the chrome tray badge, and emit a status note.
+    pub(super) fn apply_agent_selection(&mut self, id: &str, view: &mut AgentView) {
+        self.active_agent = Some(id.to_string());
+        view.chrome.active_agent = Some(id.to_string());
+        let description = self
+            .available_agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .map(|agent| agent.description.as_str())
+            .filter(|desc| !desc.is_empty());
+        match description {
+            Some(desc) => self.note(&format!("Agent set to {id} ({desc})"), view),
+            None => self.note(&format!("Agent set to {id}"), view),
+        }
+        self.dirty = true;
     }
 
     /// Persist one boolean row through the settings seam, surfacing errors.

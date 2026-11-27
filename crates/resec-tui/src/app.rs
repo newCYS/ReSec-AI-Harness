@@ -36,14 +36,70 @@ impl Default for AppOptions {
     }
 }
 
+fn is_safe_theme_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && !name.chars().any(char::is_control)
+}
+
+fn custom_themes_dir() -> Option<std::path::PathBuf> {
+    resec_types::platform::agent_dir().map(|dir| dir.join("themes"))
+}
+
+/// Resolve a theme by built-in name or `~/.resec/themes/<name>.json`, falling back to `prime`.
 #[must_use]
 pub fn load_theme(name: &str) -> Theme {
     let mode = crate::theme::detect_color_mode();
-    // The default brand theme when the caller passes none (empty) or an
-    // unknown name; only known builtins resolve.
-    let known = ["prime", "dark", "light"];
-    let name = if known.contains(&name) { name } else { "prime" };
-    Theme::builtin(name, mode)
+    if resec_types::themes::BUILTIN_THEME_NAMES.contains(&name) {
+        return Theme::builtin(name, mode);
+    }
+    if is_safe_theme_name(name) {
+        if let Some(dir) = custom_themes_dir() {
+            let path = dir.join(format!("{name}.json"));
+            if let Ok(theme) = crate::theme::load_theme_from_path(&path, mode) {
+                return theme;
+            }
+        }
+    }
+    Theme::builtin("prime", mode)
+}
+
+/// All available theme names: built-in themes in display order followed by sorted custom `.json`
+/// theme stems from `~/.resec/themes/`.
+#[must_use]
+pub fn available_theme_names() -> Vec<String> {
+    let mut names: Vec<String> = resec_types::themes::BUILTIN_THEME_NAMES
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let Some(dir) = custom_themes_dir() else {
+        return names;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return names;
+    };
+    let mut custom: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_string();
+            is_safe_theme_name(&stem).then_some(stem)
+        })
+        .collect();
+    custom.sort();
+    custom.dedup();
+    for name in custom {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// Run the view against a session stream until the stream ends and the user exits. `on_submit`
@@ -327,4 +383,43 @@ pub fn render_frame_text(view: &mut AgentView, width: u16, height: u16) -> Vec<S
             stripped.iter().map(|s| s.content.as_str()).collect()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod theme_loader_tests {
+    use super::*;
+    use crate::theme::ThemeColor;
+
+    #[test]
+    fn all_builtin_themes_load_and_unsafe_names_fall_back_to_prime() {
+        let prime_accent = load_theme("prime").fg_style(ThemeColor::Accent).fg;
+        let available = available_theme_names();
+        for name in resec_types::themes::BUILTIN_THEME_NAMES {
+            assert!(
+                available.iter().any(|item| item == name),
+                "missing builtin theme {name} in {available:?}"
+            );
+            let loaded = load_theme(name);
+            if name != "prime" && name != "dark" && name != "light" {
+                assert!(loaded.fg_style(ThemeColor::Accent).fg.is_some());
+            }
+        }
+        assert_ne!(
+            load_theme("tokyo-night").fg_style(ThemeColor::Accent).fg,
+            prime_accent
+        );
+        for bad in [
+            "",
+            "../secret",
+            "a/b",
+            r"a\b",
+            "C:bad",
+            "nonexistent-theme-xyz",
+        ] {
+            assert_eq!(
+                load_theme(bad).fg_style(ThemeColor::Accent).fg,
+                prime_accent
+            );
+        }
+    }
 }

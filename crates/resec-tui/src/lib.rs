@@ -22,6 +22,7 @@
 // without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
+pub mod agent_picker;
 pub mod agents_view;
 pub mod agents_view_forest;
 pub mod agents_view_search;

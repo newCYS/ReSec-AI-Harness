@@ -394,6 +394,11 @@ impl SessionUi {
                 view.chrome.chat_name = self.session_display();
                 self.dirty = true;
             }
+            TurnUpdate::AgentChanged { agent } => {
+                self.active_agent = Some(agent.clone());
+                view.chrome.active_agent = Some(agent);
+                self.dirty = true;
+            }
             // Keep the local tier state current; `/fast` reads it.
             TurnUpdate::ServiceTierChanged { tier } => {
                 self.service_tier = Some(tier);

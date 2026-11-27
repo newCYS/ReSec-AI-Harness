@@ -53,6 +53,10 @@ pub enum SelectorKind {
     ResourceConfig,
     /// The `/effort` picker: single-select semantics, Enter applies.
     Effort,
+    /// The `/agent` picker: single-select primary agent switcher.
+    Agent,
+    /// The `/theme` picker: live-preview theme switcher.
+    Theme,
 }
 
 impl SelectorKind {
@@ -67,6 +71,8 @@ impl SelectorKind {
                 "Thinking Level",
                 &[("enter", "select"), ("escape", "close")],
             ),
+            SelectorKind::Agent => ("Agent", &[("enter", "select"), ("escape", "close")]),
+            SelectorKind::Theme => ("Theme", &[("enter", "select"), ("escape", "close")]),
         }
     }
 }
@@ -109,6 +115,16 @@ impl ConfigSelector {
     #[must_use]
     pub fn kind(&self) -> SelectorKind {
         self.kind
+    }
+
+    /// Return the key of the currently selected item row in the filtered view, if any.
+    #[must_use]
+    pub(crate) fn selected_key(&self) -> Option<&str> {
+        let index = *self.filtered.get(self.selected)?;
+        match self.rows.get(index)? {
+            SelectorRow::Item { key, .. } => Some(key.as_str()),
+            SelectorRow::Group(_) | SelectorRow::Subgroup(_) => None,
+        }
     }
 
     /// The current filter query.
@@ -474,6 +490,8 @@ impl ConfigSelector {
         match self.kind {
             SelectorKind::ResourceConfig => "Type to filter resources",
             SelectorKind::Effort => "Type to filter levels",
+            SelectorKind::Agent => "Type to filter agents",
+            SelectorKind::Theme => "Type to filter themes",
         }
     }
 
@@ -482,6 +500,8 @@ impl ConfigSelector {
         match self.kind {
             SelectorKind::ResourceConfig => "No resources found",
             SelectorKind::Effort => "No matching levels",
+            SelectorKind::Agent => "No matching agents",
+            SelectorKind::Theme => "No matching themes",
         }
     }
 

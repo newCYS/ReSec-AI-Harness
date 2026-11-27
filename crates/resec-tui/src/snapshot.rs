@@ -42,6 +42,8 @@ pub struct Reconstructed {
     pub chat: Vec<ChatEntry>,
     /// Current model id (`state.model.id`), when the session reports one.
     pub model_id: Option<String>,
+    /// Active primary agent (`state.agent`), when the session reports one.
+    pub active_agent: Option<String>,
     /// The current model's provider (`state.model.provider`): the
     /// picker matches by provider plus id.
     pub model_provider: Option<String>,
@@ -386,6 +388,16 @@ pub fn reconstruct(attach: &AttachData) -> Reconstructed {
         .and_then(|state| state.get("serviceTier"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let active_agent = state.and_then(|state| match state.get("agent") {
+        Some(Value::String(id)) if !id.trim().is_empty() => Some(id.trim().to_string()),
+        Some(Value::Object(map)) => map
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
+        _ => None,
+    });
     let last_user_prompt_ms =
         snapshot
             .get("messages")
@@ -404,6 +416,7 @@ pub fn reconstruct(attach: &AttachData) -> Reconstructed {
         chat: messages,
         model_id,
         model_provider,
+        active_agent,
         thinking_suffix,
         context_usage,
         session_name,
