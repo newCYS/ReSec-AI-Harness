@@ -47,6 +47,9 @@ fn core_and_vcs_paths() -> Value {
         "/agent": {
             "get": { "summary": "Configured agents" }
         },
+        "/plugin": {
+            "get": { "summary": "List discovered plugins, hooks, tools, and permission states" }
+        },
         "/formatter": {
             "get": { "summary": "List configured code formatters and binary availability" }
         },

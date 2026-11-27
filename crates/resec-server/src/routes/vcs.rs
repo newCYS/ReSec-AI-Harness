@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use bytes::Bytes;
 use http::{Response, StatusCode};
-use resec_config::{discover_and_load, DiscoveryOptions, WorktreeConfig};
+use resec_config::{discover_and_load, WorktreeConfig};
 use resec_core::vcs::{vcs_diff, vcs_snapshot, VcsError};
 use resec_core::worktree::{
     create_worktree, list_worktrees, remove_worktree, reset_worktree, CreateWorktreeOptions,
@@ -33,7 +33,7 @@ struct ResetWorktreeRequest {
 }
 
 fn load_worktree_config(state: &AppState) -> Option<WorktreeConfig> {
-    let options = DiscoveryOptions::from_process_env(&state.config.cwd);
+    let options = state.config.discovery_options();
     discover_and_load(&options)
         .ok()
         .and_then(|discovered| discovered.config.worktree)

@@ -71,6 +71,7 @@ pub mod mcp;
 pub mod models;
 pub mod packages;
 pub mod platform;
+pub mod plugin;
 pub mod prompts;
 pub mod pty;
 pub mod refinement;

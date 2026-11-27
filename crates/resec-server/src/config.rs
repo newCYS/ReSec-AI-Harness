@@ -130,4 +130,21 @@ impl ServerConfig {
             .clone()
             .unwrap_or_else(|| self.agent_dir.join("sessions"))
     }
+
+    /// Build `DiscoveryOptions` scoped to `cwd`, isolating global/system config layers
+    /// whenever `agent_dir` points to a non-default directory (such as a sandbox or test harness).
+    #[must_use]
+    pub fn discovery_options(&self) -> resec_config::DiscoveryOptions {
+        let mut opts = resec_config::DiscoveryOptions::from_process_env(&self.cwd);
+        let is_default_agent_dir = opts
+            .home_dir
+            .as_ref()
+            .is_some_and(|home| home.join(".resec") == self.agent_dir);
+        if !is_default_agent_dir {
+            opts.home_dir = Some(self.agent_dir.clone());
+            opts.global_config_dir = Some(self.agent_dir.clone());
+            opts.include_system = false;
+        }
+        opts
+    }
 }

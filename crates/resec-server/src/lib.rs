@@ -27,7 +27,7 @@ pub use events::ServerEvent;
 
 use bridge::DaemonBridge;
 use events::EventBus;
-use resec_config::{discover_and_load, DiscoveryOptions};
+use resec_config::discover_and_load;
 use resec_core::auth::AuthStorage;
 use resec_core::mcp::{McpClientManager, McpOAuth};
 use resec_core::pty::{PtyEvent, PtyManager};
@@ -91,7 +91,7 @@ pub async fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> 
         Arc::new(McpOAuth::new()),
     )));
     let mcp = Arc::new(McpClientManager::new(config.cwd.clone(), Some(auth)));
-    let discovery_options = DiscoveryOptions::from_process_env(&config.cwd);
+    let discovery_options = config.discovery_options();
     if let Ok(discovered) = discover_and_load(&discovery_options) {
         if let Some(mcp_cfg) = &discovered.config.mcp {
             mcp.register_config(mcp_cfg).await;

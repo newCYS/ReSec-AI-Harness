@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use http::{Response, StatusCode};
-use resec_config::{discover_and_load, DiscoveryOptions};
+use resec_config::discover_and_load;
 use resec_core::agents::AgentRegistry;
 use resec_core::auth::AuthStorage;
 use resec_core::models::ModelRegistry;
@@ -116,7 +116,7 @@ pub(crate) async fn project_current(state: &AppState) -> Response<ResponseBody> 
 }
 
 pub(crate) fn config_get(state: &AppState) -> Response<ResponseBody> {
-    let options = DiscoveryOptions::from_process_env(&state.config.cwd);
+    let options = state.config.discovery_options();
     let discovered = match discover_and_load(&options) {
         Ok(discovered) => discovered,
         Err(error) => {
@@ -133,7 +133,7 @@ pub(crate) fn config_get(state: &AppState) -> Response<ResponseBody> {
 }
 
 pub(crate) fn agents_list(state: &AppState) -> Response<ResponseBody> {
-    let options = DiscoveryOptions::from_process_env(&state.config.cwd);
+    let options = state.config.discovery_options();
     let registry = discover_and_load(&options)
         .ok()
         .and_then(|discovered| {

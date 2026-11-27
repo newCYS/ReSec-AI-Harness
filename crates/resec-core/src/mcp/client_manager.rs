@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -754,10 +754,4 @@ impl McpResourceProvider for McpClientManager {
             Ok(Some(content))
         })
     }
-}
-
-/// Convenience helper checking whether `server` auth entry exists for `url`.
-#[must_use]
-pub fn is_same_endpoint(bound: Option<&str>, url: &str) -> bool {
-    bound.is_none_or(|b| Path::new(b) == Path::new(url))
 }

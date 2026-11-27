@@ -20,6 +20,7 @@ use resec_core::pty::PtyManager;
 pub(crate) mod formatter;
 pub(crate) mod mcp;
 pub(crate) mod meta;
+pub(crate) mod plugin;
 pub(crate) mod pty;
 pub(crate) mod session;
 pub(crate) mod sse;

@@ -1328,3 +1328,92 @@ async fn formatter_routes_report_status_and_format_workspace_files() {
 
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn plugin_route_lists_discovered_and_permission_gated_plugins() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (cwd, agent_dir, socket) = test_paths(dir.path(), "plugin");
+
+    let allowed_dir = cwd.join(".resec").join("plugins").join("allowed_demo");
+    std::fs::create_dir_all(&allowed_dir).expect("mkdir allowed_demo");
+    std::fs::write(
+        allowed_dir.join("plugin.json"),
+        json!({
+            "name": "allowed-demo",
+            "version": "1.2.0",
+            "command": ["git", "--version"],
+            "hooks": ["tool.execute.before"],
+            "tools": [{ "name": "allowed_tool", "description": "demo" }]
+        })
+        .to_string(),
+    )
+    .expect("write allowed manifest");
+
+    let denied_dir = cwd.join(".resec").join("plugins").join("denied_demo");
+    std::fs::create_dir_all(&denied_dir).expect("mkdir denied_demo");
+    std::fs::write(
+        denied_dir.join("plugin.json"),
+        json!({
+            "name": "blocked-demo",
+            "command": ["git", "--version"],
+            "hooks": ["chat.params"]
+        })
+        .to_string(),
+    )
+    .expect("write denied manifest");
+
+    std::fs::write(
+        cwd.join("resec.json"),
+        r#"{
+            "plugin": ["npm-unconfigured-pkg"],
+            "permission": {
+                "plugin.use": {
+                    "*": "allow",
+                    "blocked-*": "deny"
+                }
+            }
+        }"#,
+    )
+    .expect("write resec.json");
+
+    let _mock = start_mock_daemon(&socket).await;
+    let handle = start_server(ServerConfig::new(cwd, agent_dir, socket).with_port(0))
+        .await
+        .expect("start server");
+    let base = handle.base_url();
+    let client = reqwest::Client::new();
+
+    let doc: Value = client
+        .get(format!("{base}/doc"))
+        .send()
+        .await
+        .expect("GET /doc")
+        .json()
+        .await
+        .expect("doc json");
+    assert!(doc["paths"].get("/plugin").is_some());
+
+    let resp = client
+        .get(format!("{base}/plugin"))
+        .send()
+        .await
+        .expect("GET /plugin");
+    let status = resp.status();
+    let body_text = resp.text().await.expect("GET /plugin text");
+    assert_eq!(status, 200, "GET /plugin error body: {body_text}");
+    let plugins: Vec<Value> = serde_json::from_str(&body_text).expect("plugins json");
+    assert!(plugins
+        .iter()
+        .any(|p| p["name"] == "allowed-demo" && p["state"]["type"] == "loaded"));
+    assert!(
+        plugins
+            .iter()
+            .any(|p| p["name"] == "blocked-demo" && p["state"]["type"] == "blockedByPermission"),
+        "unexpected /plugin response: {plugins:?}"
+    );
+    assert!(plugins.iter().any(
+        |p| p["name"] == "npm-unconfigured-pkg" && p["state"]["type"] == "unconfiguredPackage"
+    ));
+
+    handle.shutdown().await;
+}

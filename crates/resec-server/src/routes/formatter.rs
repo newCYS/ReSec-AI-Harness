@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use bytes::Bytes;
 use http::{Response, StatusCode};
-use resec_config::{discover_and_load, DiscoveryOptions};
+use resec_config::discover_and_load;
 use resec_core::formatter::{FormatterError, FormatterRegistry};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,7 +20,7 @@ struct FormatFileRequest {
 }
 
 fn registry_for_state(state: &AppState) -> FormatterRegistry {
-    let options = DiscoveryOptions::from_process_env(&state.config.cwd);
+    let options = state.config.discovery_options();
     let cfg = discover_and_load(&options)
         .ok()
         .and_then(|discovered| discovered.config.formatter);
