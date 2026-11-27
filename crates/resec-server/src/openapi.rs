@@ -68,6 +68,21 @@ fn mcp_and_session_paths() -> Value {
         "/mcp/{name}/auth": {
             "delete": { "summary": "Remove stored OAuth or token credentials for an MCP server" }
         },
+        "/pty": {
+            "get": { "summary": "List active interactive PTY sessions" },
+            "post": { "summary": "Start an interactive PTY session" }
+        },
+        "/pty/{id}": {
+            "get": { "summary": "Get PTY session metadata" },
+            "put": { "summary": "Update PTY session title or dimensions" },
+            "delete": { "summary": "Kill and remove a PTY session" }
+        },
+        "/pty/{id}/input": {
+            "post": { "summary": "Write stdin bytes to a running PTY session" }
+        },
+        "/pty/{id}/output": {
+            "get": { "summary": "Read buffered PTY output from a byte cursor" }
+        },
         "/session": {
             "get": { "summary": "List active (or all) sessions" },
             "post": { "summary": "Create a new session" }

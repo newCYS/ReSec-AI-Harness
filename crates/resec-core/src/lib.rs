@@ -71,6 +71,7 @@ pub mod models;
 pub mod packages;
 pub mod platform;
 pub mod prompts;
+pub mod pty;
 pub mod refinement;
 pub mod resources;
 pub mod session;

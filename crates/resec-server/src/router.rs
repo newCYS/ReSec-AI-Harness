@@ -8,7 +8,7 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::auth::{apply_cors_headers, check_basic_auth, resolve_cors_origin};
 use crate::routes::{
-    error_response, mcp, meta, no_content_response, session, sse, vcs, AppState, ResponseBody,
+    error_response, mcp, meta, no_content_response, pty, session, sse, vcs, AppState, ResponseBody,
 };
 
 fn decode_path_segment(raw: &str) -> Option<String> {
@@ -92,6 +92,27 @@ async fn dispatch_mcp_route(
     }
 }
 
+async fn dispatch_pty_route(
+    state: &AppState,
+    method: &Method,
+    raw_id: &str,
+    sub_segment: Option<&str>,
+    query: Option<&str>,
+    body: &Bytes,
+) -> Response<ResponseBody> {
+    let Some(id) = decode_path_segment(raw_id) else {
+        return error_response(StatusCode::BAD_REQUEST, "invalid_pty_id", "Invalid PTY id");
+    };
+    match (method, sub_segment) {
+        (&Method::GET, None) => pty::get_pty(state, &id),
+        (&Method::PUT, None) => pty::update_pty(state, &id, body),
+        (&Method::DELETE, None) => pty::remove_pty(state, &id).await,
+        (&Method::POST, Some("input")) => pty::write_pty_input(state, &id, body).await,
+        (&Method::GET, Some("output")) => pty::read_pty_output(state, &id, query),
+        _ => error_response(StatusCode::NOT_FOUND, "not_found", "Unknown endpoint"),
+    }
+}
+
 async fn dispatch_route(state: &AppState, req: Request<Bytes>) -> Response<ResponseBody> {
     let (parts, body) = req.into_parts();
     let method = parts.method;
@@ -129,6 +150,14 @@ async fn dispatch_route(state: &AppState, req: Request<Bytes>) -> Response<Respo
         (&Method::POST, ["mcp"]) => mcp::add_mcp(state, &body).await,
         (method, ["mcp", raw_name, action]) => {
             dispatch_mcp_route(state, method, raw_name, action).await
+        }
+        (&Method::GET, ["pty"]) => pty::list_pty(state),
+        (&Method::POST, ["pty"]) => pty::create_pty(state, &body).await,
+        (method, ["pty", raw_id]) => {
+            dispatch_pty_route(state, method, raw_id, None, query, &body).await
+        }
+        (method, ["pty", raw_id, sub]) => {
+            dispatch_pty_route(state, method, raw_id, Some(sub), query, &body).await
         }
         (&Method::GET, ["event"]) => sse::stream_events(state, false),
         (&Method::GET, ["session"]) => session::list_sessions(state, query).await,

@@ -1137,3 +1137,116 @@ async fn vcs_and_worktree_routes_lifecycle_and_containment() {
 
     handle.shutdown().await;
 }
+
+async fn wait_for_pty_output_and_exit(client: &reqwest::Client, base: &str, pty_id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let out: Value = client
+            .get(format!("{base}/pty/{pty_id}/output?cursor=0"))
+            .send()
+            .await
+            .expect("GET output")
+            .json()
+            .await
+            .expect("output json");
+        if out["data"]
+            .as_str()
+            .is_some_and(|s| s.contains("RESEC_PTY_OK"))
+            && out["status"] == "exited"
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("timed out waiting for RESEC_PTY_OK and exited PTY state");
+}
+
+#[tokio::test]
+async fn pty_routes_lifecycle_io_and_sse_events() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (cwd, agent_dir, socket) = test_paths(dir.path(), "pty");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir outside");
+
+    let _mock = start_mock_daemon(&socket).await;
+    let handle = start_server(ServerConfig::new(cwd.clone(), agent_dir, socket).with_port(0))
+        .await
+        .expect("start server");
+    let base = handle.base_url();
+    let client = reqwest::Client::new();
+
+    let doc: Value = client
+        .get(format!("{base}/doc"))
+        .send()
+        .await
+        .expect("GET /doc")
+        .json()
+        .await
+        .expect("doc json");
+    assert!(doc["paths"].get("/pty").is_some());
+    assert!(doc["paths"].get("/pty/{id}/output").is_some());
+
+    let sse_resp = client
+        .get(format!("{base}/event"))
+        .send()
+        .await
+        .expect("SSE");
+
+    let forbidden = client
+        .post(format!("{base}/pty"))
+        .json(&json!({ "cwd": outside.to_string_lossy().as_ref() }))
+        .send()
+        .await
+        .expect("POST outside cwd");
+    assert_eq!(forbidden.status(), 403);
+
+    let created: Value = client
+        .post(format!("{base}/pty"))
+        .json(&json!({ "title": "api-shell" }))
+        .send()
+        .await
+        .expect("POST /pty")
+        .json()
+        .await
+        .expect("created pty json");
+    let pty_id = created["id"].as_str().expect("pty id").to_string();
+
+    let updated: Value = client
+        .put(format!("{base}/pty/{pty_id}"))
+        .json(&json!({ "title": "renamed-shell", "size": { "rows": 40, "cols": 110 } }))
+        .send()
+        .await
+        .expect("PUT /pty/{id}")
+        .json()
+        .await
+        .expect("updated json");
+    assert_eq!(updated["title"], "renamed-shell");
+    assert_eq!(updated["rows"], 40);
+
+    let input_resp = client
+        .post(format!("{base}/pty/{pty_id}/input"))
+        .json(&json!({ "data": "echo RESEC_PTY_OK\nexit\n" }))
+        .send()
+        .await
+        .expect("POST /pty/{id}/input");
+    assert_eq!(input_resp.status(), 200);
+
+    wait_for_pty_output_and_exit(&client, &base, &pty_id).await;
+
+    let del_resp = client
+        .delete(format!("{base}/pty/{pty_id}"))
+        .send()
+        .await
+        .expect("DELETE /pty/{id}");
+    assert_eq!(del_resp.status(), 200);
+
+    let events = read_sse_events_until(sse_resp, Duration::from_secs(5), |ev| {
+        ev.iter().any(|e| e["type"] == "pty.deleted")
+    })
+    .await;
+    assert!(events.iter().any(|e| e["type"] == "pty.created"));
+    assert!(events.iter().any(|e| e["type"] == "pty.updated"));
+    assert!(events.iter().any(|e| e["type"] == "pty.deleted"));
+
+    handle.shutdown().await;
+}

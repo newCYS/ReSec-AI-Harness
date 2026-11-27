@@ -15,9 +15,11 @@ use crate::bridge::DaemonBridge;
 use crate::config::ServerConfig;
 use crate::events::EventBus;
 use resec_core::mcp::McpClientManager;
+use resec_core::pty::PtyManager;
 
 pub(crate) mod mcp;
 pub(crate) mod meta;
+pub(crate) mod pty;
 pub(crate) mod session;
 pub(crate) mod sse;
 pub(crate) mod vcs;
@@ -30,6 +32,7 @@ pub(crate) struct AppState {
     pub(crate) bridge: DaemonBridge,
     pub(crate) events: EventBus,
     pub(crate) mcp: Arc<McpClientManager>,
+    pub(crate) pty: Arc<PtyManager>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) version: &'static str,
 }
