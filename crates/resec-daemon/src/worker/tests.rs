@@ -167,3 +167,34 @@ async fn permission_and_question_reply_commands_validate_and_broadcast() {
         json!([["PostgreSQL"], ["custom note"]])
     );
 }
+
+#[tokio::test]
+async fn set_agent_command_validates_updates_state_and_broadcasts() {
+    let worker = created_dispatch_worker().await;
+    let mut subscription = worker.events.subscribe();
+
+    let empty = worker
+        .dispatch("set_agent", &json!({ "agent": "   " }))
+        .await;
+    assert!(!empty.success);
+
+    let ctrl = worker
+        .dispatch("set_agent", &json!({ "agent": "plan\n" }))
+        .await;
+    assert!(!ctrl.success);
+
+    let ok = worker
+        .dispatch("set_agent", &json!({ "agent": "plan" }))
+        .await;
+    assert!(ok.success, "{ok:?}");
+    assert_eq!(ok.data.as_ref().unwrap()["agent"], "plan");
+
+    let conn_state = worker.dispatch("get_connection_state", &json!({})).await;
+    assert!(conn_state.success, "{conn_state:?}");
+    assert_eq!(conn_state.data.as_ref().unwrap()["agent"], "plan");
+
+    let events = session_events_since(&mut subscription);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "agent_changed");
+    assert_eq!(events[0]["agent"], "plan");
+}

@@ -1176,6 +1176,20 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    /// Switch the active primary agent for the targeted session.
+    SetAgent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(
+            rename = "activeSessionId",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        active_session_id: Option<String>,
+        agent: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
     AckResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -1314,6 +1328,21 @@ mod tests {
                 cancelled: true,
                 ..
             } if answers.is_empty()
+        ));
+    }
+
+    #[test]
+    fn set_agent_roundtrip() {
+        rt::<DaemonCommand>(r#"{"type":"set_agent","activeSessionId":"s1","agent":"plan"}"#);
+        let parsed: DaemonCommand = serde_json::from_str(r#"{"type":"set_agent","agent":"build"}"#)
+            .expect("omitted activeSessionId parses cleanly");
+        assert!(matches!(
+            parsed,
+            DaemonCommand::SetAgent {
+                active_session_id: None,
+                ref agent,
+                ..
+            } if agent == "build"
         ));
     }
 }

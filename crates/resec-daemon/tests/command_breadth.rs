@@ -528,6 +528,10 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
         "question_reply",
         r#"{"type": "question_reply", "activeSessionId": "sess", "requestId": "q-1", "answers": [["yes"]], "cancelled": false}"#,
     ),
+    (
+        "set_agent",
+        r#"{"type": "set_agent", "activeSessionId": "sess", "agent": "plan"}"#,
+    ),
 ];
 
 /// The accept list is the TS list, in TS order, then the Rust-native supervisor/worker frames.
@@ -558,6 +562,7 @@ fn known_command_types_match_the_ts_list() {
                     | "mark_anthropic_warning_shown"
                     | "permission_reply"
                     | "question_reply"
+                    | "set_agent"
             ),
             "unexpected non-TS command type: {extra}"
         );

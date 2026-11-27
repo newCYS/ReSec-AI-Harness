@@ -124,6 +124,7 @@ impl Worker {
             "mark_anthropic_warning_shown" => self.handle_mark_anthropic_warning_shown(),
             "permission_reply" => self.handle_permission_reply(payload),
             "question_reply" => self.handle_question_reply(payload),
+            "set_agent" => self.handle_set_agent(payload),
             "rename_saved_session" => self.handle_rename_saved_session(payload),
             "delete_saved_session" => self.handle_delete_saved_session(payload).await,
             "replace_acp_mcp_servers" => self.handle_replace_acp_mcp_servers(payload),
@@ -868,6 +869,35 @@ impl Worker {
             NAME,
             Some(json!({ "requestId": request_id, "cancelled": cancelled })),
         )
+    }
+
+    /// Update the active primary agent for the live session and broadcast `agent_changed`.
+    fn handle_set_agent(&self, payload: &Value) -> DaemonResponse {
+        const NAME: &str = "set_agent";
+        if let Err(response) = self.require_created(NAME) {
+            return response;
+        }
+        let Some(agent) = payload
+            .get("agent")
+            .and_then(Value::as_str)
+            .filter(|value| !value.chars().any(char::is_control))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return response_failure(None, NAME, "Missing or invalid agent id", None);
+        };
+        {
+            let mut core = self
+                .core
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            core.active_agent = Some(agent.to_string());
+        }
+        self.emit_worker_event(json!({
+            "type": "agent_changed",
+            "agent": agent,
+        }));
+        response_success(None, NAME, Some(json!({ "agent": agent })))
     }
 }
 

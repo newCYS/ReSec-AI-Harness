@@ -167,6 +167,7 @@ pub const KNOWN_COMMAND_TYPES: &[&str] = &[
     "mark_anthropic_warning_shown",
     "permission_reply",
     "question_reply",
+    "set_agent",
 ];
 
 /// Parsed client command envelope.
@@ -918,6 +919,9 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         }
         | DaemonCommand::DeleteSavedSession {
             active_session_id, ..
+        }
+        | DaemonCommand::SetAgent {
+            active_session_id, ..
         } => active_session_id.as_deref(),
         // Control-plane commands carry no session selector.
         DaemonCommand::List { .. }
@@ -1055,6 +1059,7 @@ pub fn command_type_name(command: &DaemonCommand) -> &'static str {
         DaemonCommand::MarkAnthropicWarningShown { .. } => "mark_anthropic_warning_shown",
         DaemonCommand::PermissionReply { .. } => "permission_reply",
         DaemonCommand::QuestionReply { .. } => "question_reply",
+        DaemonCommand::SetAgent { .. } => "set_agent",
         DaemonCommand::AckResult { .. } => "ack_result",
         DaemonCommand::PrepareUpdateRestart { .. } => "prepare_update_restart",
         DaemonCommand::CommitUpdateRestart { .. } => "commit_update_restart",

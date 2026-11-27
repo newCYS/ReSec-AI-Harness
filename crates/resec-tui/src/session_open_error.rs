@@ -272,6 +272,9 @@ mod tests {
             file.display()
         )));
         assert!(text.contains("Holder: session holder-1 \u{201c}lane work\u{201d} \u{b7} cwd /w"));
+        #[cfg(windows)]
+        assert!(text.contains("Attach to it instead: resec --resume \"holder-1\""));
+        #[cfg(not(windows))]
         assert!(text.contains("Attach to it instead: resec --resume 'holder-1'"));
         assert!(text.contains("the file unlocks when that session exits"));
     }
@@ -285,6 +288,10 @@ mod tests {
             model: None,
         };
         let text = already_active_error(&holder, Path::new("/s/a.jsonl"));
+        #[cfg(windows)]
+        assert!(text
+            .contains("Holder: session live-9\nAttach to it instead: resec --resume \"live-9\""));
+        #[cfg(not(windows))]
         assert!(
             text.contains("Holder: session live-9\nAttach to it instead: resec --resume 'live-9'")
         );
@@ -381,6 +388,12 @@ mod decorate_tests {
             text.contains("Holder: session abc123 \u{201c}lane work\u{201d} \u{b7} cwd /w"),
             "{text}"
         );
+        #[cfg(windows)]
+        assert!(
+            text.contains("Attach instead: resec --resume \"abc123\""),
+            "{text}"
+        );
+        #[cfg(not(windows))]
         assert!(
             text.contains("Attach instead: resec --resume 'abc123'"),
             "{text}"
@@ -425,6 +438,12 @@ mod decorate_tests {
         let original = "Session is already active in 245ddb974b6d; rm -rf /: /tmp/s.jsonl";
         let text =
             decorate_interactive_refusal(original, Some(holder.clone()), "245ddb974b6d; rm -rf /");
+        #[cfg(windows)]
+        assert!(
+            text.contains("--resume \"245ddb974b6d; rm -rf /\""),
+            "the hostile id rides double-quoted on Windows: {text}"
+        );
+        #[cfg(not(windows))]
         assert!(
             text.contains("--resume '245ddb974b6d; rm -rf /'"),
             "the hostile id rides single-quoted: {text}"
@@ -435,12 +454,19 @@ mod decorate_tests {
         );
         // The print-mode refusal quotes the same way.
         let printed = already_active_error(&holder, Path::new("/tmp/s.jsonl"));
+        #[cfg(windows)]
+        assert!(
+            printed.contains("--resume \"245ddb974b6d; rm -rf /\""),
+            "the print-mode line quotes too: {printed}"
+        );
+        #[cfg(not(windows))]
         assert!(
             printed.contains("--resume '245ddb974b6d; rm -rf /'"),
             "the print-mode line quotes too: {printed}"
         );
         // The embedded-quote escape: an id carrying a single quote still round-trips as ONE
         // argument.
+        #[cfg(not(windows))]
         assert_eq!(
             quoted_resume_arg("it's"),
             "--resume 'it'\\''s'",
@@ -448,6 +474,11 @@ mod decorate_tests {
         );
         #[cfg(windows)]
         {
+            assert_eq!(
+                quoted_resume_arg("a\"b\\c"),
+                "--resume \"a\\\"b\\\\c\"",
+                "the Windows CRT backslash and quote escape form"
+            );
             // The cmd separator stays ^-escaped with a SINGLE caret (the caret
             // pass runs first; the `^^&` un-escape regression).
             let quoted = quoted_resume_arg("a & b");

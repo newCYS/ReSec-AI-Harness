@@ -597,6 +597,25 @@ impl SessionUi {
             Some(desc) => self.note(&format!("Agent set to {id} ({desc})"), view),
             None => self.note(&format!("Agent set to {id}"), view),
         }
+        if !self.active_session_id.is_empty() {
+            let client = self.client.clone();
+            let active_session_id = Some(self.active_session_id.clone());
+            let notes = self.notes.clone();
+            let agent = id.to_string();
+            tokio::spawn(async move {
+                let result = client
+                    .request_ok(DaemonCommand::SetAgent {
+                        id: None,
+                        active_session_id,
+                        agent,
+                        rest: Map::default(),
+                    })
+                    .await;
+                if let Err(error) = result {
+                    let _ = notes.send(format!("set_agent failed: {error:#}"));
+                }
+            });
+        }
         self.dirty = true;
     }
 

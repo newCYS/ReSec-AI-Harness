@@ -93,6 +93,8 @@ pub(crate) struct SessionCore {
     /// (`preparing` at pickup, `committing` at the first row, `running` at the
     /// first assistant frame) and clears it once the turn settles.
     pub(crate) active_action: Option<crate::types::SessionActionActive>,
+    /// Active primary agent identifier set via `set_agent`.
+    pub(crate) active_agent: Option<String>,
 }
 
 impl SessionCore {
@@ -145,6 +147,7 @@ impl SessionCore {
             queued_input_suspended: false,
             pending_next_turn: Vec::new(),
             active_action: None,
+            active_agent: None,
             decision_child: false,
         }
     }

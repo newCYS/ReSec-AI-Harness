@@ -286,6 +286,8 @@ struct IncidentLogChunk {
     /// treats the log as never-rotated on identity and leans on the
     /// offset-past-size check.
     file_id: Option<String>,
+    /// True when the observed file size dropped below `previous_offset`.
+    shrunk: bool,
 }
 
 /// Rotation-safe incremental read: read the bounded tail on a first read,
@@ -304,9 +306,10 @@ fn read_incident_log_lines(
     let file_id = file_identity(&stats);
     let rotated =
         previous_file_id.is_some_and(|id| file_id.as_deref().is_some_and(|current| current != id));
+    let shrunk = previous_offset.is_some_and(|offset| offset > stats.len());
     let retailed = previous_offset.is_none()
         || rotated
-        || previous_offset.is_some_and(|offset| offset > stats.len())
+        || shrunk
         || stats.len() - previous_offset.unwrap_or(0) > INCIDENT_NOTICE_TAIL_BYTES;
     let start = if retailed {
         stats.len().saturating_sub(INCIDENT_NOTICE_TAIL_BYTES)
@@ -318,6 +321,7 @@ fn read_incident_log_lines(
             lines: Vec::new(),
             next_offset: stats.len(),
             file_id,
+            shrunk,
         });
     }
     let mut buffer = vec![0u8; (stats.len() - start) as usize];
@@ -352,6 +356,7 @@ fn read_incident_log_lines(
                     lines: Vec::new(),
                     next_offset: start,
                     file_id,
+                    shrunk,
                 });
             };
             line_start = first_newline + 1;
@@ -370,6 +375,7 @@ fn read_incident_log_lines(
                 lines: Vec::new(),
                 next_offset: start,
                 file_id,
+                shrunk,
             });
         };
         end = last_newline + 1;
@@ -383,6 +389,7 @@ fn read_incident_log_lines(
         lines,
         next_offset: start + end as u64,
         file_id,
+        shrunk,
     })
 }
 
@@ -399,6 +406,36 @@ fn file_identity(stats: &std::fs::Metadata) -> Option<String> {
 #[cfg(not(unix))]
 fn file_identity(_stats: &std::fs::Metadata) -> Option<String> {
     None
+}
+
+/// True when `log_path` and `rotated_path` refer to the same file generation
+/// (e.g. a hard link or concurrent rename-rotation), avoiding double-parsing.
+fn is_same_log_generation(
+    log_path: &Path,
+    rotated_path: &Path,
+    live_chunk: &IncidentLogChunk,
+    rotated_chunk: &IncidentLogChunk,
+) -> bool {
+    if live_chunk.file_id.is_some() && rotated_chunk.file_id.is_some() {
+        return live_chunk.file_id == rotated_chunk.file_id;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if let (Ok(live), Ok(old)) = (std::fs::metadata(log_path), std::fs::metadata(rotated_path))
+        {
+            return live.file_size() == old.file_size()
+                && live.creation_time() == old.creation_time()
+                && live.last_write_time() == old.last_write_time()
+                && rotated_chunk.lines.starts_with(&live_chunk.lines);
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (log_path, rotated_path, live_chunk, rotated_chunk);
+        false
+    }
 }
 
 /// Keep windowed entries in stable time order across polls: new entries
@@ -461,29 +498,40 @@ pub fn refresh_incident_notice_state(
         // by time.
         if first_read {
             // The rotated .old is frozen: include its final line even without a trailing newline.
-            let rotated = read_incident_log_lines(&rotated_path(log_path), None, None, true);
+            let old_path = rotated_path(log_path);
+            let rotated = read_incident_log_lines(&old_path, None, None, true);
             // A rename rotation can land between the live read and this one:
             // re-parsing the just-consumed file would double supervisor starts into a
             // phantom restart. Bridge only a genuinely different generation.
-            if let Some(rotated) = rotated.filter(|rotated| rotated.file_id != chunk_id) {
+            if let Some(rotated) = rotated
+                .filter(|rotated| !is_same_log_generation(log_path, &old_path, &chunk, rotated))
+            {
                 parsed = parse_windowed_lines(&rotated.lines);
             }
         } else if state
             .log_file_id
             .as_ref()
             .is_some_and(|previous_id| chunk_id.as_ref() != Some(previous_id))
+            || (state.log_file_id.is_none() && chunk.shrunk)
         {
             // A rotation between polls strands the un-consumed tail of the previous
             // generation at the .old path; continue it from its consumed offset (no
             // consumed line is re-parsed).
-            let rotated_tail = read_incident_log_lines(
-                &rotated_path(log_path),
-                state.log_offset,
-                state.log_file_id.as_deref(),
-                true,
-            );
-            if let Some(rotated_tail) = rotated_tail {
-                parsed = parse_windowed_lines(&rotated_tail.lines);
+            let old_path = rotated_path(log_path);
+            let can_continue_rotated = state.log_file_id.is_some()
+                || state.log_offset.is_some_and(|offset| {
+                    std::fs::metadata(&old_path).is_ok_and(|meta| meta.len() >= offset)
+                });
+            if can_continue_rotated {
+                let rotated_tail = read_incident_log_lines(
+                    &old_path,
+                    state.log_offset,
+                    state.log_file_id.as_deref(),
+                    true,
+                );
+                if let Some(rotated_tail) = rotated_tail {
+                    parsed = parse_windowed_lines(&rotated_tail.lines);
+                }
             }
         }
         parsed.extend(parse_windowed_lines(&chunk.lines));
