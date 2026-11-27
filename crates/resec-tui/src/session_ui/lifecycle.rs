@@ -106,6 +106,7 @@ impl SessionUi {
             pending_thinking_suffix: None,
             active_agent: None,
             available_agents: crate::agent_picker::builtin_primary_agents(),
+            execution_mode: "classic",
             pending_queue: None,
             queue_selection: crate::queued::QueueSelection::default(),
             context: None,

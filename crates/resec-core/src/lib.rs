@@ -69,6 +69,7 @@ pub mod instructions;
 pub mod kernel;
 pub mod mcp;
 pub mod models;
+pub mod modes;
 pub mod packages;
 pub mod platform;
 pub mod plugin;

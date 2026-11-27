@@ -165,7 +165,7 @@ fn parse_image_data_url(url: &str) -> anyhow::Result<(String, String)> {
 /// The actionable refusal when `decisionApi.systemOneModel` is unset.
 fn unconfigured_message() -> String {
     "decisionApi.systemOneModel is not set in settings.json. Set it to the decision model \
-     reference (\"provider/model-id\" or a bare id), e.g. \"prime-inference/clef\"."
+     reference (\"provider/model-id\" or a bare id), e.g. \"resec/decision-fast\"."
         .to_string()
 }
 
@@ -373,7 +373,7 @@ fn finite_or_none(value: f64) -> Option<f64> {
 
 /// The api identifier of the System One structured-decision protocol: the
 /// decision request body POSTs to the model's baseUrl + /systemone and the
-/// reply envelope carries the answers (Prime Inference's hosted clef).
+/// reply envelope carries the answers (a System One structured-decision endpoint).
 const SYSTEMONE_API: &str = "systemone";
 
 /// Serve one decision request with the resolved model through the existing
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(
             error(request.clone()).await,
             "decisionApi.systemOneModel is not set in settings.json. Set it to the decision model \
-             reference (\"provider/model-id\" or a bare id), e.g. \"prime-inference/clef\"."
+             reference (\"provider/model-id\" or a bare id), e.g. \"resec/decision-fast\"."
         );
         fixture_agent_dir(dir.path(), Some("no-such/model"), r#"["text"]"#).unwrap();
         let refusal = error(request.clone()).await;

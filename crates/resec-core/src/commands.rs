@@ -276,6 +276,26 @@ impl CommandRegistry {
             aliases: Vec::new(),
             source_path: None,
         });
+        self.register(CommandInfo {
+            name: String::from("mode"),
+            description: Some(String::from(
+                "show or switch execution mode (classic or rlm)",
+            )),
+            kind: CommandKind::ClientBuiltin(BuiltinSlashCommand {
+                name: "mode",
+                description: "show or switch execution mode (classic or rlm)",
+                execution: SlashCommandExecution::Client,
+                argument_hint: Some("[classic|rlm]"),
+                aliases: &[],
+                takes_argument: true,
+            }),
+            template: None,
+            agent: None,
+            model: None,
+            subagent: false,
+            aliases: Vec::new(),
+            source_path: None,
+        });
     }
 }
 

@@ -38,9 +38,30 @@ impl SessionUi {
         match name.as_str() {
             "help" => {
                 self.note(
-                    "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n/exit           detach and exit",
+                    "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/mode [classic|rlm]  show or switch execution mode\n/new            start a new session\n/exit           detach and exit",
                     view,
                 );
+                return Ok(());
+            }
+            "mode" => {
+                let requested = args.trim().to_ascii_lowercase();
+                if requested.is_empty() {
+                    self.note(
+                        &format!("Execution mode: {} (classic | rlm)", self.execution_mode),
+                        view,
+                    );
+                } else if requested == "classic" {
+                    self.execution_mode = "classic";
+                    self.note("Switched execution mode to classic.", view);
+                } else if requested == "rlm" {
+                    self.execution_mode = "rlm";
+                    self.note("Switched execution mode to rlm.", view);
+                } else {
+                    self.error_row(
+                        &format!("Unknown mode '{requested}'. Usage: /mode [classic|rlm]"),
+                        view,
+                    );
+                }
                 return Ok(());
             }
             "list" => {

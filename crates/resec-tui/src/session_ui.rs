@@ -214,6 +214,7 @@ pub(crate) struct SessionUi {
     pending_thinking_suffix: Option<String>,
     active_agent: Option<String>,
     available_agents: Vec<crate::agent_picker::AgentChoice>,
+    pub(crate) execution_mode: &'static str,
     pending_queue: Option<crate::queued::QueuedMessages>,
     queue_selection: crate::queued::QueueSelection,
     context: Option<crate::chrome::ContextUsage>,
