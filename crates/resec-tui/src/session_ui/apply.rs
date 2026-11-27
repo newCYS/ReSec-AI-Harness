@@ -669,6 +669,39 @@ impl SessionUi {
                 }
                 self.sync_queue_selection(view);
             }
+            TurnUpdate::PermissionAsked(request) => {
+                if let Some(panel) = view.permission_prompt.as_mut() {
+                    panel.enqueue(request);
+                } else {
+                    view.permission_prompt = Some(
+                        crate::permission_prompt::PermissionPromptPanel::new(request),
+                    );
+                }
+            }
+            TurnUpdate::PermissionReplied { request_id, .. } => {
+                if let Some(panel) = view.permission_prompt.as_mut() {
+                    panel.resolve_by_id(&request_id);
+                    if panel.is_empty() {
+                        view.permission_prompt = None;
+                    }
+                }
+            }
+            TurnUpdate::QuestionAsked(request) => {
+                if let Some(panel) = view.question_prompt.as_mut() {
+                    panel.enqueue(request);
+                } else {
+                    view.question_prompt =
+                        Some(crate::question_prompt::QuestionPromptPanel::new(request));
+                }
+            }
+            TurnUpdate::QuestionReplied { request_id, .. } => {
+                if let Some(panel) = view.question_prompt.as_mut() {
+                    panel.resolve_by_id(&request_id);
+                    if panel.is_empty() {
+                        view.question_prompt = None;
+                    }
+                }
+            }
             TurnUpdate::StatusUpdate => {}
         }
         self.dirty = true;

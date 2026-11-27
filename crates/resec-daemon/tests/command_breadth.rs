@@ -520,6 +520,14 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
         "mark_anthropic_warning_shown",
         r#"{"type": "mark_anthropic_warning_shown", "activeSessionId": "sess"}"#,
     ),
+    (
+        "permission_reply",
+        r#"{"type": "permission_reply", "activeSessionId": "sess", "requestId": "perm-1", "reply": "once"}"#,
+    ),
+    (
+        "question_reply",
+        r#"{"type": "question_reply", "activeSessionId": "sess", "requestId": "q-1", "answers": [["yes"]], "cancelled": false}"#,
+    ),
 ];
 
 /// The accept list is the TS list, in TS order, then the Rust-native supervisor/worker frames.
@@ -548,6 +556,8 @@ fn known_command_types_match_the_ts_list() {
                     | "tail_kernel_bash"
                     | "kill_kernel_bash"
                     | "mark_anthropic_warning_shown"
+                    | "permission_reply"
+                    | "question_reply"
             ),
             "unexpected non-TS command type: {extra}"
         );

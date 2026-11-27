@@ -129,6 +129,18 @@ pub enum TurnUpdate {
         transient: bool,
         run_id: Option<String>,
     },
+    /// `permission_asked` / `permission.asked`: tool execution requests user approval.
+    PermissionAsked(crate::permission_prompt::PermissionPromptRequest),
+    /// `permission_replied` / `permission.replied`: a pending permission request was resolved.
+    PermissionReplied {
+        request_id: String,
+        reply: String,
+        message: Option<String>,
+    },
+    /// `question_asked` / `question.asked`: interactive `question` tool asks the user to reply.
+    QuestionAsked(crate::question_prompt::QuestionPromptRequest),
+    /// `question_replied` / `question.replied`: a pending `question` request was resolved.
+    QuestionReplied { request_id: String, cancelled: bool },
     /// Other state churn: the footer status only.
     StatusUpdate,
 }
@@ -394,6 +406,10 @@ pub fn event_to_update(event: &Value) -> Option<TurnUpdate> {
                 .and_then(Value::as_str)
                 .map(str::to_string),
         }),
+        "permission_asked" | "permission.asked" => Some(decode_permission_asked(event)),
+        "permission_replied" | "permission.replied" => Some(decode_permission_replied(event)),
+        "question_asked" | "question.asked" => Some(decode_question_asked(event)),
+        "question_replied" | "question.replied" => Some(decode_question_replied(event)),
 
         // Queue churn and unknown events only affect the status line.
         _ => Some(TurnUpdate::StatusUpdate),
@@ -524,4 +540,295 @@ fn compaction_summary_entries(message: &Value) -> Vec<ChatEntry> {
             .and_then(Value::as_str)
             .map(str::to_string),
     }]
+}
+
+fn event_request_source(event: &Value) -> &Value {
+    event
+        .get("request")
+        .filter(|value| value.is_object())
+        .unwrap_or(event)
+}
+
+fn lookup_str(primary: &Value, secondary: &Value, keys: &[&str]) -> Option<String> {
+    for source in [primary, secondary] {
+        for key in keys {
+            if let Some(value) = source.get(*key).and_then(Value::as_str) {
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn lookup_string_list(primary: &Value, secondary: &Value, key: &str) -> Vec<String> {
+    primary
+        .get(key)
+        .or_else(|| secondary.get(key))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn lookup_tool_call_id(primary: &Value, secondary: &Value) -> Option<String> {
+    lookup_str(
+        primary,
+        secondary,
+        &["toolCallId", "toolCallID", "tool_call_id"],
+    )
+    .or_else(|| {
+        for source in [primary, secondary] {
+            if let Some(tool) = source.get("tool").filter(|value| value.is_object()) {
+                for key in ["callID", "callId", "call_id"] {
+                    if let Some(id) = tool.get(key).and_then(Value::as_str) {
+                        if !id.is_empty() {
+                            return Some(id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    })
+}
+
+fn decode_permission_asked(event: &Value) -> TurnUpdate {
+    let src = event_request_source(event);
+    let request = crate::permission_prompt::PermissionPromptRequest {
+        id: lookup_str(src, event, &["id", "requestId", "requestID", "request_id"])
+            .unwrap_or_default(),
+        session_id: lookup_str(src, event, &["sessionID", "sessionId", "session_id"])
+            .unwrap_or_default(),
+        permission: lookup_str(src, event, &["permission", "tool", "action"])
+            .unwrap_or_else(|| "action".to_string()),
+        patterns: lookup_string_list(src, event, "patterns"),
+        always: lookup_string_list(src, event, "always"),
+        metadata: src
+            .get("metadata")
+            .or_else(|| event.get("metadata"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        tool_call_id: lookup_tool_call_id(src, event),
+    };
+    TurnUpdate::PermissionAsked(request)
+}
+
+fn decode_permission_replied(event: &Value) -> TurnUpdate {
+    let src = event_request_source(event);
+    TurnUpdate::PermissionReplied {
+        request_id: lookup_str(src, event, &["requestId", "requestID", "request_id", "id"])
+            .unwrap_or_default(),
+        reply: lookup_str(src, event, &["reply", "decision"]).unwrap_or_default(),
+        message: lookup_str(src, event, &["message"]),
+    }
+}
+
+fn decode_question_asked(event: &Value) -> TurnUpdate {
+    let src = event_request_source(event);
+    let raw_questions = src
+        .get("questions")
+        .or_else(|| event.get("questions"))
+        .and_then(Value::as_array);
+    let questions = raw_questions
+        .map(|items| {
+            items
+                .iter()
+                .map(|q| {
+                    let options = q
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .map(|opts| {
+                            opts.iter()
+                                .map(|opt| crate::question_prompt::QuestionOptionItem {
+                                    label: opt
+                                        .get("label")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    description: opt
+                                        .get("description")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    crate::question_prompt::QuestionItem {
+                        header: q
+                            .get("header")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        question: q
+                            .get("question")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        options,
+                        multiple: q.get("multiple").and_then(Value::as_bool).unwrap_or(false),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let request = crate::question_prompt::QuestionPromptRequest {
+        id: lookup_str(src, event, &["id", "requestId", "requestID", "request_id"])
+            .unwrap_or_default(),
+        session_id: lookup_str(src, event, &["sessionID", "sessionId", "session_id"])
+            .unwrap_or_default(),
+        questions,
+        tool_call_id: lookup_tool_call_id(src, event),
+    };
+    TurnUpdate::QuestionAsked(request)
+}
+
+fn decode_question_replied(event: &Value) -> TurnUpdate {
+    let src = event_request_source(event);
+    let cancelled = src
+        .get("cancelled")
+        .or_else(|| event.get("cancelled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    TurnUpdate::QuestionReplied {
+        request_id: lookup_str(src, event, &["requestId", "requestID", "request_id", "id"])
+            .unwrap_or_default(),
+        cancelled,
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn decodes_permission_asked_and_replied_in_both_wire_shapes() {
+        let asked_flat = json!({
+            "type": "permission_asked",
+            "id": "perm-1",
+            "sessionID": "sess-1",
+            "permission": "bash",
+            "patterns": ["rm -rf /tmp/x"],
+            "always": ["rm *"],
+            "metadata": { "command": "rm -rf /tmp/x" },
+            "tool": { "callID": "call-1" }
+        });
+        assert_eq!(
+            event_to_update(&asked_flat),
+            Some(TurnUpdate::PermissionAsked(
+                crate::permission_prompt::PermissionPromptRequest {
+                    id: "perm-1".to_string(),
+                    session_id: "sess-1".to_string(),
+                    permission: "bash".to_string(),
+                    patterns: vec!["rm -rf /tmp/x".to_string()],
+                    always: vec!["rm *".to_string()],
+                    metadata: json!({ "command": "rm -rf /tmp/x" }),
+                    tool_call_id: Some("call-1".to_string()),
+                }
+            ))
+        );
+
+        let asked_nested = json!({
+            "type": "permission.asked",
+            "request": {
+                "requestId": "perm-2",
+                "session_id": "sess-2",
+                "permission": "edit",
+                "patterns": ["src/lib.rs"],
+                "always": [],
+                "toolCallId": "call-2"
+            }
+        });
+        assert_eq!(
+            event_to_update(&asked_nested),
+            Some(TurnUpdate::PermissionAsked(
+                crate::permission_prompt::PermissionPromptRequest {
+                    id: "perm-2".to_string(),
+                    session_id: "sess-2".to_string(),
+                    permission: "edit".to_string(),
+                    patterns: vec!["src/lib.rs".to_string()],
+                    always: Vec::new(),
+                    metadata: Value::Null,
+                    tool_call_id: Some("call-2".to_string()),
+                }
+            ))
+        );
+
+        let replied = json!({
+            "type": "permission.replied",
+            "requestId": "perm-1",
+            "reply": "reject",
+            "message": "avoid rm -rf"
+        });
+        assert_eq!(
+            event_to_update(&replied),
+            Some(TurnUpdate::PermissionReplied {
+                request_id: "perm-1".to_string(),
+                reply: "reject".to_string(),
+                message: Some("avoid rm -rf".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_question_asked_and_replied_in_both_wire_shapes() {
+        let asked = json!({
+            "type": "question.asked",
+            "request": {
+                "id": "q-1",
+                "sessionId": "sess-1",
+                "questions": [
+                    {
+                        "header": "Backend",
+                        "question": "Select DB",
+                        "multiple": true,
+                        "options": [
+                            { "label": "Postgres", "description": "Primary SQL" }
+                        ]
+                    }
+                ],
+                "toolCallId": "call-q"
+            }
+        });
+        assert_eq!(
+            event_to_update(&asked),
+            Some(TurnUpdate::QuestionAsked(
+                crate::question_prompt::QuestionPromptRequest {
+                    id: "q-1".to_string(),
+                    session_id: "sess-1".to_string(),
+                    questions: vec![crate::question_prompt::QuestionItem {
+                        header: "Backend".to_string(),
+                        question: "Select DB".to_string(),
+                        options: vec![crate::question_prompt::QuestionOptionItem {
+                            label: "Postgres".to_string(),
+                            description: "Primary SQL".to_string(),
+                        }],
+                        multiple: true,
+                    }],
+                    tool_call_id: Some("call-q".to_string()),
+                }
+            ))
+        );
+
+        let replied = json!({
+            "type": "question_replied",
+            "requestId": "q-1",
+            "cancelled": true
+        });
+        assert_eq!(
+            event_to_update(&replied),
+            Some(TurnUpdate::QuestionReplied {
+                request_id: "q-1".to_string(),
+                cancelled: true,
+            })
+        );
+    }
 }

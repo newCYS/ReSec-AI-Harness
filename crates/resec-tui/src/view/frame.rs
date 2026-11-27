@@ -40,6 +40,20 @@ impl AgentView {
             self.apply_frame_selection(&mut frame, 0, width);
             return frame;
         }
+        // Active permission / question prompts always preempt every other dock
+        // replacement so approval/elicitation never hides behind another overlay.
+        let prompt_overlay_dock: Option<Vec<Line>> =
+            if let Some(prompt) = self.permission_prompt.as_ref() {
+                let mut dock = render_prompt_context(&self.detail_label(), &self.theme, width);
+                dock.extend(prompt.render(&self.theme, width, self.editor.keybindings()));
+                Some(dock)
+            } else if let Some(prompt) = self.question_prompt.as_ref() {
+                let mut dock = render_prompt_context(&self.detail_label(), &self.theme, width);
+                dock.extend(prompt.render(&self.theme, width, self.editor.keybindings()));
+                Some(dock)
+            } else {
+                None
+            };
         // The `/model` and `/effort` pickers mount in the editor dock
         // (TS `showConfigurationMenu`); the prompt context stays above.
         let prompt_context = render_prompt_context(&self.detail_label(), &self.theme, width);
@@ -47,7 +61,9 @@ impl AgentView {
         // frame): read before the borrow.
         let info_viewport_rows = crate::session_ui::picker_viewport_rows(self.terminal_rows());
         let pane_row = prompt_context.len();
-        let picker_dock: Option<Vec<Line>> = if let Some(picker) = self.model_picker.as_mut() {
+        let picker_dock: Option<Vec<Line>> = if prompt_overlay_dock.is_some() {
+            None
+        } else if let Some(picker) = self.model_picker.as_mut() {
             let mut dock = prompt_context;
             dock.extend(picker.render(&self.theme, width, self.editor.keybindings()));
             // The pane's item rows are clickable: the recorded span
@@ -109,7 +125,9 @@ impl AgentView {
         };
         // The tree and fork selectors mount in the editor container
         // (TS `showSelector`): an auto-height pane over the dock's rows.
-        let selector_dock: Option<Vec<Line>> = if self.tree_selector.is_some()
+        let selector_dock: Option<Vec<Line>> = if prompt_overlay_dock.is_some() {
+            prompt_overlay_dock
+        } else if self.tree_selector.is_some()
             || self.fork_selector.is_some()
             || self.share_loader.is_some()
             || self.confirm.is_some()
@@ -279,6 +297,8 @@ impl AgentView {
     /// editor surface drew the cursor.
     pub fn frame_cursor(&self) -> Option<(usize, usize)> {
         if self.onboarding.is_some()
+            || self.permission_prompt.is_some()
+            || self.question_prompt.is_some()
             || self.model_picker.is_some()
             || self.choice_picker.is_some()
             || self.heartbeats_picker.is_some()

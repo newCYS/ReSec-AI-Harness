@@ -1147,6 +1147,35 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    /// Reply to a pending permission prompt (`once`, `always`, or `reject`).
+    PermissionReply {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        request_id: String,
+        reply: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Submit answers or cancel a pending interactive `question` prompt.
+    QuestionReply {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        request_id: String,
+        #[serde(default)]
+        answers: Vec<Vec<String>>,
+        #[serde(default)]
+        cancelled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
     AckResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -1261,5 +1290,30 @@ mod tests {
     #[test]
     fn mark_anthropic_warning_shown_roundtrip() {
         rt::<DaemonCommand>(r#"{"type":"mark_anthropic_warning_shown","activeSessionId":"s1"}"#);
+    }
+
+    #[test]
+    fn permission_and_question_reply_roundtrip() {
+        rt::<DaemonCommand>(
+            r#"{"type":"permission_reply","activeSessionId":"s1","requestId":"perm-1","reply":"always","message":"approved","scope":"session"}"#,
+        );
+        rt::<DaemonCommand>(
+            r#"{"type":"question_reply","activeSessionId":"s1","requestId":"q-1","answers":[["PostgreSQL","Redis"],["custom"]],"cancelled":false}"#,
+        );
+        rt::<DaemonCommand>(
+            r#"{"type":"question_reply","activeSessionId":"s1","requestId":"q-2","answers":[],"cancelled":true,"message":"dismissed"}"#,
+        );
+        let parsed: DaemonCommand = serde_json::from_str(
+            r#"{"type":"question_reply","activeSessionId":"s1","requestId":"q-2","cancelled":true}"#,
+        )
+        .expect("omitted answers defaults cleanly");
+        assert!(matches!(
+            parsed,
+            DaemonCommand::QuestionReply {
+                ref answers,
+                cancelled: true,
+                ..
+            } if answers.is_empty()
+        ));
     }
 }

@@ -1630,3 +1630,61 @@ fn settled_rows_survive_a_cache_roundtrip() {
         "a fresh view renders the same rows (the Took clock may move)"
     );
 }
+
+#[test]
+fn permission_and_question_prompts_render_above_other_overlays_and_capture_paste() {
+    let mut v = view();
+    v.choice_picker = Some(crate::choice_picker::ChoicePicker::effort(
+        &["high".to_string()],
+        None,
+    ));
+    v.permission_prompt = Some(crate::permission_prompt::PermissionPromptPanel::new(
+        crate::permission_prompt::PermissionPromptRequest {
+            id: "perm-1".to_string(),
+            session_id: "sess-1".to_string(),
+            permission: "bash".to_string(),
+            patterns: vec!["ls -la".to_string()],
+            always: vec!["ls *".to_string()],
+            metadata: serde_json::json!({"command": "ls -la"}),
+            tool_call_id: None,
+        },
+    ));
+    assert!(v.frame_cursor().is_none());
+    let perm_frame = v.render_frame(80, 24);
+    assert_eq!(perm_frame.len(), 24);
+    let perm_text: String = perm_frame
+        .iter()
+        .map(text_of)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(perm_text.contains("Permission required"), "{perm_text}");
+    assert!(perm_text.contains("Allow once"), "{perm_text}");
+    assert!(v.route_paste("blocked"));
+    assert_eq!(v.editor.get_lines().join("\n"), "");
+
+    v.permission_prompt = None;
+    v.question_prompt = Some(crate::question_prompt::QuestionPromptPanel::new(
+        crate::question_prompt::QuestionPromptRequest {
+            id: "q-1".to_string(),
+            session_id: "sess-1".to_string(),
+            questions: vec![crate::question_prompt::QuestionItem {
+                header: "Mode".to_string(),
+                question: "Pick a mode".to_string(),
+                options: vec![crate::question_prompt::QuestionOptionItem {
+                    label: "Fast".to_string(),
+                    description: "Quick pass".to_string(),
+                }],
+                multiple: false,
+            }],
+            tool_call_id: None,
+        },
+    ));
+    assert!(v.frame_cursor().is_none());
+    let q_frame = v.render_frame(80, 24);
+    assert_eq!(q_frame.len(), 24);
+    let q_text: String = q_frame.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    assert!(q_text.contains("Questions"), "{q_text}");
+    assert!(q_text.contains("Pick a mode"), "{q_text}");
+    assert!(v.route_paste("consumed"));
+    assert_eq!(v.editor.get_lines().join("\n"), "");
+}

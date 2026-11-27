@@ -122,6 +122,8 @@ impl Worker {
             "rename" => self.handle_rename("rename", payload),
             "set_session_name" => self.handle_rename("set_session_name", payload),
             "mark_anthropic_warning_shown" => self.handle_mark_anthropic_warning_shown(),
+            "permission_reply" => self.handle_permission_reply(payload),
+            "question_reply" => self.handle_question_reply(payload),
             "rename_saved_session" => self.handle_rename_saved_session(payload),
             "delete_saved_session" => self.handle_delete_saved_session(payload).await,
             "replace_acp_mcp_servers" => self.handle_replace_acp_mcp_servers(payload),
@@ -742,4 +744,153 @@ impl Worker {
             Some(serde_json::to_value(&summary).unwrap_or(Value::Null)),
         )
     }
+
+    /// Record a client reply to a pending permission request and broadcast `permission_replied`.
+    fn handle_permission_reply(&self, payload: &Value) -> DaemonResponse {
+        const NAME: &str = "permission_reply";
+        if let Err(response) = self.require_created(NAME) {
+            return response;
+        }
+        let Some(request_id) = payload
+            .get("requestId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return response_failure(None, NAME, "Missing or empty requestId", None);
+        };
+        let Some(reply) = payload
+            .get("reply")
+            .and_then(Value::as_str)
+            .filter(|value| matches!(*value, "once" | "always" | "reject"))
+        else {
+            return response_failure(
+                None,
+                NAME,
+                "Invalid permission reply; expected once, always, or reject",
+                None,
+            );
+        };
+        let message = match payload.get("message") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => {
+                return response_failure(
+                    None,
+                    NAME,
+                    "Permission reply message must be a string",
+                    None,
+                );
+            }
+        };
+        let scope = match payload.get("scope") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
+            Some(_) => {
+                return response_failure(
+                    None,
+                    NAME,
+                    "Permission reply scope must be a non-empty string",
+                    None,
+                );
+            }
+        };
+        let mut event = json!({
+            "type": "permission_replied",
+            "requestId": request_id,
+            "reply": reply,
+            "message": message,
+        });
+        if let Some(scope_value) = scope {
+            if let Some(obj) = event.as_object_mut() {
+                obj.insert("scope".to_string(), Value::String(scope_value));
+            }
+        }
+        self.emit_worker_event(event);
+        response_success(
+            None,
+            NAME,
+            Some(json!({ "requestId": request_id, "reply": reply })),
+        )
+    }
+
+    /// Record a client reply or dismissal for an interactive `question` request and broadcast `question_replied`.
+    fn handle_question_reply(&self, payload: &Value) -> DaemonResponse {
+        const NAME: &str = "question_reply";
+        if let Err(response) = self.require_created(NAME) {
+            return response;
+        }
+        let Some(request_id) = payload
+            .get("requestId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return response_failure(None, NAME, "Missing or empty requestId", None);
+        };
+        let cancelled = match payload.get("cancelled") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => {
+                return response_failure(
+                    None,
+                    NAME,
+                    "Question reply cancelled must be a boolean",
+                    None,
+                );
+            }
+        };
+        let message = match payload.get("message") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => {
+                return response_failure(
+                    None,
+                    NAME,
+                    "Question reply message must be a string",
+                    None,
+                );
+            }
+        };
+        let answers = match parse_question_answers(payload.get("answers")) {
+            Ok(answers) => answers,
+            Err(error) => return response_failure(None, NAME, &error, None),
+        };
+        self.emit_worker_event(json!({
+            "type": "question_replied",
+            "requestId": request_id,
+            "cancelled": cancelled,
+            "answers": answers,
+            "message": message,
+        }));
+        response_success(
+            None,
+            NAME,
+            Some(json!({ "requestId": request_id, "cancelled": cancelled })),
+        )
+    }
+}
+
+fn parse_question_answers(raw: Option<&Value>) -> Result<Vec<Vec<String>>, String> {
+    let Some(value) = raw.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let Some(outer) = value.as_array() else {
+        return Err("Invalid question answers: expected array of string arrays".to_string());
+    };
+    let mut parsed = Vec::with_capacity(outer.len());
+    for entry in outer {
+        let Some(inner) = entry.as_array() else {
+            return Err("Invalid question answers: expected array of string arrays".to_string());
+        };
+        let mut choices = Vec::with_capacity(inner.len());
+        for choice in inner {
+            let Some(text) = choice.as_str() else {
+                return Err("Invalid question answers: expected array of string arrays".to_string());
+            };
+            choices.push(text.to_string());
+        }
+        parsed.push(choices);
+    }
+    Ok(parsed)
 }

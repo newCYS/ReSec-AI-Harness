@@ -96,3 +96,74 @@ async fn background_refinement_event_is_fenced_to_its_review_session() {
     ));
     assert!(session_events_since(&mut subscription).is_empty());
 }
+
+#[tokio::test]
+async fn permission_and_question_reply_commands_validate_and_broadcast() {
+    let worker = created_dispatch_worker().await;
+    let mut subscription = worker.events.subscribe();
+
+    let bad_perm = worker
+        .dispatch(
+            "permission_reply",
+            &json!({ "requestId": "", "reply": "once" }),
+        )
+        .await;
+    assert!(!bad_perm.success);
+
+    let bad_reply_kind = worker
+        .dispatch(
+            "permission_reply",
+            &json!({ "requestId": "perm-1", "reply": "bogus" }),
+        )
+        .await;
+    assert!(!bad_reply_kind.success);
+
+    let ok_perm = worker
+        .dispatch(
+            "permission_reply",
+            &json!({
+                "requestId": "perm-1",
+                "reply": "reject",
+                "message": "use read-only flag",
+                "scope": "session",
+            }),
+        )
+        .await;
+    assert!(ok_perm.success, "{ok_perm:?}");
+    assert_eq!(ok_perm.data.as_ref().unwrap()["requestId"], "perm-1");
+    assert_eq!(ok_perm.data.as_ref().unwrap()["reply"], "reject");
+
+    let bad_answers = worker
+        .dispatch(
+            "question_reply",
+            &json!({ "requestId": "q-1", "answers": ["not-an-inner-array"] }),
+        )
+        .await;
+    assert!(!bad_answers.success);
+
+    let ok_question = worker
+        .dispatch(
+            "question_reply",
+            &json!({
+                "requestId": "q-1",
+                "answers": [["PostgreSQL"], ["custom note"]],
+                "cancelled": false,
+            }),
+        )
+        .await;
+    assert!(ok_question.success, "{ok_question:?}");
+
+    let events = session_events_since(&mut subscription);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["type"], "permission_replied");
+    assert_eq!(events[0]["requestId"], "perm-1");
+    assert_eq!(events[0]["reply"], "reject");
+    assert_eq!(events[0]["message"], "use read-only flag");
+    assert_eq!(events[1]["type"], "question_replied");
+    assert_eq!(events[1]["requestId"], "q-1");
+    assert_eq!(events[1]["cancelled"], false);
+    assert_eq!(
+        events[1]["answers"],
+        json!([["PostgreSQL"], ["custom note"]])
+    );
+}

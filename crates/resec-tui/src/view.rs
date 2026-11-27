@@ -84,6 +84,8 @@ pub struct AgentView {
     pub confirm: Option<crate::confirm::ConfirmPanel>,
     pub provider_auth: Option<crate::provider_auth::ProviderAuthSelector>,
     pub auth_panel: Option<crate::auth_panel::AuthPanel>,
+    pub permission_prompt: Option<crate::permission_prompt::PermissionPromptPanel>,
+    pub question_prompt: Option<crate::question_prompt::QuestionPromptPanel>,
     pub fork_selector: Option<crate::user_message_selector::UserMessageSelector>,
     /// The `/effort` inline picker (TS
     /// `ThinkingSelectorComponent` seam): while set, it owns the whole frame
@@ -229,6 +231,14 @@ impl AgentView {
     /// it, and the bare dock's editor takes it when nothing is open.
     /// Returns whether an overlay took or consumed the paste.
     pub fn route_paste(&mut self, text: &str) -> bool {
+        if let Some(prompt) = self.permission_prompt.as_mut() {
+            prompt.paste(text);
+            return true;
+        }
+        if let Some(prompt) = self.question_prompt.as_mut() {
+            prompt.paste(text);
+            return true;
+        }
         if let Some(picker) = self.model_picker.as_mut() {
             picker.paste(text);
             return true;
@@ -299,6 +309,8 @@ impl AgentView {
             confirm: None,
             provider_auth: None,
             auth_panel: None,
+            permission_prompt: None,
+            question_prompt: None,
             fork_selector: None,
             choice_picker: None,
             mcp_view: None,

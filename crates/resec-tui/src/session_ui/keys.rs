@@ -84,7 +84,9 @@ impl SessionUi {
         if !crate::mouse_tracking::active() {
             return;
         }
-        let overlay_focused = view.model_picker.is_some()
+        let overlay_focused = view.permission_prompt.is_some()
+            || view.question_prompt.is_some()
+            || view.model_picker.is_some()
             || view.choice_picker.is_some()
             || view.heartbeats_picker.is_some()
             || view.goal_panel.is_some()
@@ -291,6 +293,115 @@ impl SessionUi {
         let _ = view.editor.handle_paste(text);
     }
 
+    /// One key press while the permission prompt owns the frame: Ctrl+C / Esc
+    /// reject, hotkeys / Enter confirm or enter feedback, and replies dispatch
+    /// asynchronously off the UI loop.
+    fn handle_permission_prompt_key(&mut self, key: KeyEvent, view: &mut AgentView) -> Result<()> {
+        let Some(id) = key_event_to_id(&key) else {
+            return Ok(());
+        };
+        if id == "ctrl+c" {
+            self.exit_guard.note_ctrl_c_handled();
+        }
+        let action = {
+            let kb = view.editor.keybindings().clone();
+            let Some(prompt) = view.permission_prompt.as_mut() else {
+                return Ok(());
+            };
+            let action = prompt.handle_key(&kb, &id);
+            if prompt.is_empty() {
+                view.permission_prompt = None;
+            }
+            action
+        };
+        if let crate::permission_prompt::PermissionPromptAction::Reply {
+            request_id,
+            decision,
+            message,
+        } = action
+        {
+            let client = self.client.clone();
+            let active_session_id = self.active_session_id.clone();
+            let notes = self.notes.clone();
+            tokio::spawn(async move {
+                let result = client
+                    .request_ok(DaemonCommand::PermissionReply {
+                        id: None,
+                        active_session_id,
+                        request_id,
+                        reply: decision.as_wire_str().to_string(),
+                        message,
+                        scope: None,
+                        rest: Map::default(),
+                    })
+                    .await;
+                if let Err(error) = result {
+                    let _ = notes.send(format!("permission reply failed: {error:#}"));
+                }
+            });
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// One key press while the question prompt owns the frame: answers and
+    /// dismissals dispatch asynchronously off the UI loop.
+    fn handle_question_prompt_key(&mut self, key: KeyEvent, view: &mut AgentView) -> Result<()> {
+        let Some(id) = key_event_to_id(&key) else {
+            return Ok(());
+        };
+        if id == "ctrl+c" {
+            self.exit_guard.note_ctrl_c_handled();
+        }
+        let action = {
+            let kb = view.editor.keybindings().clone();
+            let Some(prompt) = view.question_prompt.as_mut() else {
+                return Ok(());
+            };
+            let action = prompt.handle_key(&kb, &id);
+            if prompt.is_empty() {
+                view.question_prompt = None;
+            }
+            action
+        };
+        match action {
+            crate::question_prompt::QuestionPromptAction::None => {}
+            crate::question_prompt::QuestionPromptAction::Answer {
+                request_id,
+                answers,
+            } => {
+                self.spawn_question_reply(request_id, answers, false);
+            }
+            crate::question_prompt::QuestionPromptAction::Cancel { request_id } => {
+                self.spawn_question_reply(request_id, Vec::new(), true);
+            }
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn spawn_question_reply(&self, request_id: String, answers: Vec<Vec<String>>, cancelled: bool) {
+        let client = self.client.clone();
+        let active_session_id = self.active_session_id.clone();
+        let notes = self.notes.clone();
+        tokio::spawn(async move {
+            let result = client
+                .request_ok(DaemonCommand::QuestionReply {
+                    id: None,
+                    active_session_id,
+                    request_id,
+                    answers,
+                    cancelled,
+                    message: None,
+                    rest: Map::default(),
+                })
+                .await;
+            if let Err(error) = result {
+                let _ = notes.send(format!("question reply failed: {error:#}"));
+            }
+        });
+    }
+
     /// One key press while the `/effort` picker is open: Esc/Ctrl+C close it
     /// without applying; Enter applies the picked row.
     async fn handle_choice_picker_key(
@@ -337,6 +448,13 @@ impl SessionUi {
         // Escape itself never resets, so repeated Escape converges to the inert empty state.
         if key_event_to_id(&key).is_some_and(|id| id != "escape") {
             self.escape_tree_shortcut_spent = false;
+        }
+        // Active permission and question prompts always preempt every other overlay.
+        if view.permission_prompt.is_some() {
+            return self.handle_permission_prompt_key(key, view);
+        }
+        if view.question_prompt.is_some() {
+            return self.handle_question_prompt_key(key, view);
         }
         // The `/model` picker owns the frame while open: its keys go before the
         // editor, viewport keys, and Ctrl+C.
