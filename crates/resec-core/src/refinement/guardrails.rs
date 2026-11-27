@@ -78,20 +78,30 @@ fn normalize_for_policy(text: &str) -> String {
 }
 
 fn contains_token_boundary(haystack: &str, needle: &str) -> bool {
-    let is_word = |b: u8| b.is_ascii_alphanumeric();
+    let (Some(first_ch), Some(last_ch)) = (needle.chars().next(), needle.chars().next_back())
+    else {
+        return false;
+    };
+    let first_word = first_ch.is_alphanumeric();
+    let last_word = last_ch.is_alphanumeric();
     let mut start = 0;
     while let Some(offset) = haystack[start..].find(needle) {
         let abs = start + offset;
         let end = abs + needle.len();
-        let before_ok =
-            abs == 0 || !is_word(haystack.as_bytes()[abs - 1]) || !is_word(needle.as_bytes()[0]);
-        let after_ok = end == haystack.len()
-            || !is_word(haystack.as_bytes()[end])
-            || !is_word(needle.as_bytes()[needle.len() - 1]);
+        let before_ok = !first_word
+            || haystack[..abs]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !ch.is_alphanumeric());
+        let after_ok = !last_word
+            || haystack[end..]
+                .chars()
+                .next()
+                .is_none_or(|ch| !ch.is_alphanumeric());
         if before_ok && after_ok {
             return true;
         }
-        start = abs + 1;
+        start = abs + haystack[abs..].chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -276,5 +286,29 @@ mod tests {
             &RefinementPolicy::default(),
         )
         .is_none());
+    }
+
+    #[test]
+    fn contains_token_boundary_handles_multibyte_utf8_and_empty_needle() {
+        assert!(!contains_token_boundary("préfixé/clé", ""));
+        // First match is glued to an ASCII suffix (`cléa`), second match stands alone.
+        assert!(!contains_token_boundary("chemin cléa uniquement", "clé"));
+        assert!(contains_token_boundary("préfixé clés / clés", "clés"));
+
+        let policy = RefinementPolicy {
+            protected_paths: vec!["sécurité/garde".to_string()],
+            ..RefinementPolicy::default()
+        };
+        let blocked = RefinementEdit {
+            action: Some(RefinementAction::Update),
+            kind: Some(RefinementKind::Prompt),
+            id: Some("utf8_guard".to_string()),
+            content: Some("Lire sécurité/gardex d'abord puis sécurité/garde".to_string()),
+            ..Default::default()
+        };
+        let violation =
+            validate_edit_against_policy(&blocked, RefinementKind::Prompt, "utf8_guard", &policy)
+                .expect("utf8 custom protected path must match without panic");
+        assert_eq!(violation.rule, "protected-path-reference");
     }
 }

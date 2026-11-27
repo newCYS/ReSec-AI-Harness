@@ -51,6 +51,7 @@ stronger focus on sandboxed execution and durable sessions.
 | **Daemon, HTTP & ACP** | Multi-client session supervisor with worker-per-session isolation, cross-platform Unix sockets and Windows named pipes, crash recovery, reattach, `resec-server` OpenCode-compatible HTTP/SSE API (`/global/health`, `/doc` OpenAPI, `/session`, `/event`, `/mcp`, `/vcs`, `/experimental/worktree`, `/pty`, `/formatter`, `/plugin`, Basic Auth, CORS), and hardened `resec acp` JSON-RPC transport. |
 | **Integrations & Extensibility** | Native Rust MCP JSON-RPC 2.0 client/manager (stdio and Streamable HTTP/SSE with endpoint-bound auth), Git VCS inspection and containment-enforced managed worktrees, sandboxed interactive PTY sessions with cursor ring buffers, configurable `$FILE` code formatters, and `plugin.use`-gated subprocess/in-process plugins with lifecycle hooks, fault isolation, and custom tool definitions. |
 | **TUI** | Ratatui prompt-centric terminal UI with non-blocking first-paint/key-echo path, OpenCode-parity tool cards and unified diffs, interactive FIFO permission and question prompts (`never_unasked`-safe), `/model` and `/agent` (`Shift+Tab`, `set_agent`) pickers, `/resume` / `/sessions` list, 7 built-in themes (`prime`, `dark`, `light`, `tokyo-night`, `catppuccin`, `gruvbox`, `nord`) plus custom `~/.resec/themes/<name>.json` live-preview `/theme` picker, and the unified Agents View. |
+| **RLM & Continual Harness** | Isolated Python REPL kernel (`resec-runtime`, `RESEC-KERNEL-SNAPSHOT-V2` snapshots with stdlib `pickle` fallback, `rlm.kg` / `rlm.env` host hooks), `/mode` (`classic` / `rlm`) execution-mode gating, daemon-supervised RLM child sessions with `rlm-ledger` crash recovery and nuclear-family `agent_message` steering, vendor-neutral System One `decision-api`, autonomous/goal continuations with quality gates, cron standing rules, and guardrail-protected `/refine` + rollback. |
 
 ---
 
@@ -300,12 +301,12 @@ Contribution rules of thumb:
 | **P05** | Daemon supervisor contract, HTTP/SSE API, ACP, headless `resec run` | Complete |
 | **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View | Complete |
 | **P07** | MCP manager and login, VCS/worktree integration, PTY sessions, formatters, and the plugin surface | Complete |
+| **P08** | RLM core: Python REPL sidecar, persistent context variables, sub-agents as function calls, and the continual harness with `/refine` | Complete |
 
 ### What remains
 
 | Phase | Remaining work |
 |---|---|
-| **P08** | RLM core: Python REPL sidecar, persistent context variables, sub-agents as function calls, and the continual harness with `/refine`. |
 | **P09** | Cognitive orchestrator, dynamic knowledge graph, and the budgeted context compiler. |
 | **P10** | `Agent`/`Env`/`Episode`/`Trace` abstractions, agentic judging, proposer–solver self-play, and user simulation. |
 | **P11** | Sentinel agent team (orchestrator plus coding, security-testing, devops, infrastructure, and documentation specialists) with an enforced security gate. |
@@ -316,7 +317,7 @@ Contribution rules of thumb:
 | **P16** | Product-grade OS sandboxes and structural verifier isolation (reward-hack resistance). |
 | **P17** | Benchmark tasksets, gold/no-op validation, parity diffs, hillclimbing, and the release pipeline. |
 
-Phases P08–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
+Phases P09–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
 chassis is not counted as complete until its phase verifier passes.
 
 ---
