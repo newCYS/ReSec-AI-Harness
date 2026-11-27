@@ -1250,3 +1250,81 @@ async fn pty_routes_lifecycle_io_and_sse_events() {
 
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn formatter_routes_report_status_and_format_workspace_files() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (cwd, agent_dir, socket) = test_paths(dir.path(), "formatter");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir outside");
+    let outside_file = outside.join("outside.rs");
+    std::fs::write(&outside_file, "fn main() {}\n").expect("write outside");
+
+    let rs_file = cwd.join("lib.rs");
+    std::fs::write(&rs_file, "fn   main( ){let   x=1;}\n").expect("write rs_file");
+
+    let _mock = start_mock_daemon(&socket).await;
+    let handle = start_server(ServerConfig::new(cwd.clone(), agent_dir, socket).with_port(0))
+        .await
+        .expect("start server");
+    let base = handle.base_url();
+    let client = reqwest::Client::new();
+
+    let doc: Value = client
+        .get(format!("{base}/doc"))
+        .send()
+        .await
+        .expect("GET /doc")
+        .json()
+        .await
+        .expect("doc json");
+    assert!(doc["paths"].get("/formatter").is_some());
+    assert!(doc["paths"].get("/formatter/format").is_some());
+
+    let statuses: Vec<Value> = client
+        .get(format!("{base}/formatter"))
+        .send()
+        .await
+        .expect("GET /formatter")
+        .json()
+        .await
+        .expect("statuses json");
+    let rustfmt_available = statuses
+        .iter()
+        .find(|item| item["name"] == "rustfmt")
+        .and_then(|item| item["available"].as_bool())
+        .unwrap_or(false);
+
+    let outcome: Value = client
+        .post(format!("{base}/formatter/format"))
+        .json(&json!({ "path": "lib.rs" }))
+        .send()
+        .await
+        .expect("POST /formatter/format")
+        .json()
+        .await
+        .expect("outcome json");
+    if rustfmt_available {
+        assert_eq!(outcome["formatted"], true);
+        assert_eq!(outcome["formatter"], "rustfmt");
+        assert_eq!(outcome["changed"], true);
+    }
+
+    let forbidden = client
+        .post(format!("{base}/formatter/format"))
+        .json(&json!({ "path": outside_file.to_string_lossy().as_ref() }))
+        .send()
+        .await
+        .expect("POST outside file");
+    assert_eq!(forbidden.status(), 403);
+
+    let missing = client
+        .post(format!("{base}/formatter/format"))
+        .json(&json!({ "path": "does_not_exist.rs" }))
+        .send()
+        .await
+        .expect("POST missing file");
+    assert_eq!(missing.status(), 404);
+
+    handle.shutdown().await;
+}

@@ -17,6 +17,7 @@ use crate::events::EventBus;
 use resec_core::mcp::McpClientManager;
 use resec_core::pty::PtyManager;
 
+pub(crate) mod formatter;
 pub(crate) mod mcp;
 pub(crate) mod meta;
 pub(crate) mod pty;

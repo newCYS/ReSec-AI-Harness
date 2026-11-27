@@ -8,7 +8,8 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::auth::{apply_cors_headers, check_basic_auth, resolve_cors_origin};
 use crate::routes::{
-    error_response, mcp, meta, no_content_response, pty, session, sse, vcs, AppState, ResponseBody,
+    error_response, formatter, mcp, meta, no_content_response, pty, session, sse, vcs, AppState,
+    ResponseBody,
 };
 
 fn decode_path_segment(raw: &str) -> Option<String> {
@@ -146,6 +147,10 @@ async fn dispatch_route(state: &AppState, req: Request<Bytes>) -> Response<Respo
         (&Method::GET, ["config"]) => meta::config_get(state),
         (&Method::GET, ["config", "providers"] | ["provider"]) => meta::providers_list(state),
         (&Method::GET, ["agent"]) => meta::agents_list(state),
+        (&Method::GET, ["formatter"]) => formatter::list_formatters(state),
+        (&Method::POST, ["formatter", "format"]) => {
+            formatter::format_file_handler(state, &body).await
+        }
         (&Method::GET, ["mcp"]) => mcp::list_mcp(state).await,
         (&Method::POST, ["mcp"]) => mcp::add_mcp(state, &body).await,
         (method, ["mcp", raw_name, action]) => {

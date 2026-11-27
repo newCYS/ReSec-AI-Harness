@@ -46,6 +46,12 @@ fn core_and_vcs_paths() -> Value {
         },
         "/agent": {
             "get": { "summary": "Configured agents" }
+        },
+        "/formatter": {
+            "get": { "summary": "List configured code formatters and binary availability" }
+        },
+        "/formatter/format": {
+            "post": { "summary": "Format a workspace file with its matching configured formatter" }
         }
     })
 }
