@@ -336,6 +336,8 @@ pub struct RefinementResult {
     pub rollback_of: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<HarnessScope>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guardrail_violations: Vec<guardrails::PolicyViolation>,
 }
 
 /// One applied (or failed) edit with before/after snapshots: the TS
@@ -563,8 +565,13 @@ fn scope_prefix(scope: HarnessScope, id: &str) -> String {
 }
 
 pub mod executor;
+pub mod guardrails;
 pub mod planner;
 pub mod ranking;
+
+pub use guardrails::{
+    validate_edit_against_policy, validate_plan_against_policy, PolicyViolation, RefinementPolicy,
+};
 
 // Export the compact-text helper for the digest formatter.
 pub(crate) use compact_text as compact_harness_text;
@@ -785,6 +792,7 @@ mod tests {
             harness_state_path: get_harness_state_path(&dir).display().to_string(),
             rollback_of: None,
             scope: None,
+            guardrail_violations: Vec::new(),
         };
         append_global_refinement(&dir, &result).unwrap();
         let loaded = load_global_refinement_history(&dir);
@@ -830,6 +838,7 @@ mod tests {
             harness_state_path: String::new(),
             rollback_of: None,
             scope: None,
+            guardrail_violations: Vec::new(),
         };
         let body = format_refinement_notice_body(&result);
         assert!(body.starts_with("created a memory about the flaky test"));

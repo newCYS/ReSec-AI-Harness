@@ -619,6 +619,32 @@ pub fn format_agent_cron_job(job: &AgentCronJob) -> String {
     )
 }
 
+/// Format a scheduled/heartbeat job prompt wrapped with standing rules so
+/// unattended cron runs never widen permissions or touch protected assets.
+#[must_use]
+pub fn format_heartbeat_prompt_with_rules(job: &AgentCronJob, rules_summary: &str) -> String {
+    let schedule: String = job
+        .schedule
+        .expression
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let base_constraint =
+        "Do not widen permissions, bypass sandboxes, or modify protected verifier/policy paths.";
+    let extra = rules_summary.trim();
+    if extra.is_empty() {
+        format!(
+            "[heartbeat: {schedule} run#{}]\n\n[standing-rules]\n{base_constraint}\n[/standing-rules]\n\n{}",
+            job.run_count, job.prompt
+        )
+    } else {
+        format!(
+            "[heartbeat: {schedule} run#{}]\n\n[standing-rules]\n{base_constraint}\n{extra}\n[/standing-rules]\n\n{}",
+            job.run_count, job.prompt
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct CronFields {
     minute: BTreeSet<u32>,

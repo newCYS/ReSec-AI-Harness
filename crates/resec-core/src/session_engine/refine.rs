@@ -116,12 +116,35 @@ pub fn create_refinement_outcome_message(result: &RefinementResult) -> CustomMes
         "scope": result.scope.unwrap_or(HarnessScope::Local),
         "edits": result.applied_edits,
     });
-    if let (Some(rollback), Some(map)) = (result.rollback_of.clone(), details.as_object_mut()) {
-        map.insert("rollbackOf".to_string(), json!(rollback));
+    if let Some(map) = details.as_object_mut() {
+        if let Some(rollback) = result.rollback_of.clone() {
+            map.insert("rollbackOf".to_string(), json!(rollback));
+        }
+        if !result.guardrail_violations.is_empty() {
+            map.insert(
+                "guardrailViolations".to_string(),
+                json!(result.guardrail_violations),
+            );
+        }
     }
+    let text = if result.guardrail_violations.is_empty() {
+        format!("Refinement complete: {}", result.summary)
+    } else if result.applied_edits.iter().any(|edit| edit.applied) {
+        format!(
+            "Refinement complete: {} ({} edit(s) blocked by policy)",
+            result.summary,
+            result.guardrail_violations.len()
+        )
+    } else {
+        format!(
+            "Refinement blocked by policy: {} ({} violation(s))",
+            result.summary,
+            result.guardrail_violations.len()
+        )
+    };
     CustomMessage {
         custom_type: REFINEMENT_OUTCOME_CUSTOM_TYPE.to_string(),
-        content: UserContent::Text(format!("Refinement complete: {}", result.summary)),
+        content: UserContent::Text(text),
         display: true,
         details: Some(details),
         timestamp: now_millis(),
@@ -711,6 +734,7 @@ mod tests {
             harness_state_path: String::new(),
             rollback_of: None,
             scope: Some(HarnessScope::Local),
+            guardrail_violations: Vec::new(),
         };
         let outcome = create_refinement_outcome_message(&result);
         assert_eq!(outcome.custom_type, "refinement_outcome");

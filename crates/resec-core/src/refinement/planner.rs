@@ -288,6 +288,7 @@ fn now_iso() -> String {
     crate::session::manager::format_iso_now()
 }
 
+#[derive(Default)]
 pub struct ApplyOptions {
     pub id: String,
     pub rollback_of: Option<String>,
@@ -300,6 +301,8 @@ pub struct ApplyOptions {
     /// same gate the kernel-side factory writers raise
     /// (`rlm.factory.require_factory_enabled`).
     pub factory_enabled: bool,
+    /// Policy guardrails enforced before applying non-delete edits.
+    pub policy: super::guardrails::RefinementPolicy,
 }
 
 /// Apply a proposal to the state (mutating entries and recording the event).
@@ -313,6 +316,7 @@ pub fn apply_refinement_proposal(
     options: ApplyOptions,
 ) -> super::RefinementResult {
     let mut applied_edits: Vec<AppliedRefinementEdit> = Vec::new();
+    let mut guardrail_violations: Vec<super::guardrails::PolicyViolation> = Vec::new();
     let mut proposal_modified_keys: std::collections::HashSet<String> =
         std::collections::HashSet::default();
     for edit in &proposal.edits {
@@ -339,6 +343,20 @@ pub fn apply_refinement_proposal(
             applied_edits.push(row);
             continue;
         };
+        if let Some(action) = edit.action.filter(|a| *a != RefinementAction::Delete) {
+            if let Some(violation) =
+                super::guardrails::validate_edit_against_policy(edit, kind, &id, &options.policy)
+            {
+                let mut row = AppliedRefinementEdit::planned(edit, action, kind, id.clone());
+                row.error = Some(format!(
+                    "blocked by refinement policy ({}): {}",
+                    violation.rule, violation.reason
+                ));
+                applied_edits.push(row);
+                guardrail_violations.push(violation);
+                continue;
+            }
+        }
         if let Some(error) = validation_error {
             let mut row = AppliedRefinementEdit::planned(
                 edit,
@@ -497,6 +515,7 @@ pub fn apply_refinement_proposal(
         harness_state_path: String::new(),
         rollback_of: options.rollback_of,
         scope: options.scope,
+        guardrail_violations,
     }
 }
 
@@ -811,6 +830,7 @@ mod tests {
                 scope: Some(HarnessScope::Local),
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert_eq!(result.applied_edits.len(), 1);
@@ -833,6 +853,7 @@ mod tests {
                 scope: None,
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert!(!duplicate.applied_edits[0].applied);
@@ -856,6 +877,7 @@ mod tests {
                 scope: None,
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert_eq!(state.entries[&RefinementKind::Memory]["m1"].version, 2);
@@ -869,6 +891,7 @@ mod tests {
                 scope: None,
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert!(rolled.applied_edits[0].applied);
@@ -913,6 +936,7 @@ mod tests {
                 scope: Some(HarnessScope::Local),
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert!(!disabled.applied_edits[0].applied);
@@ -954,6 +978,7 @@ mod tests {
                 scope: None,
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert!(!refused_update.applied_edits[0].applied);
@@ -976,6 +1001,7 @@ mod tests {
                 scope: None,
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         assert!(cleanup.applied_edits[0].applied);
@@ -1013,6 +1039,7 @@ mod tests {
                 scope: Some(HarnessScope::Local),
                 baseline_state: None,
                 factory_enabled: true,
+                ..ApplyOptions::default()
             },
         );
         assert!(result.applied_edits[0].applied);

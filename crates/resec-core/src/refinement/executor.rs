@@ -293,6 +293,25 @@ pub fn apply_refinement_plan(
     baseline_state: Option<HarnessState>,
     factory_enabled: bool,
 ) -> RefinementResult {
+    apply_refinement_plan_with_policy(
+        state,
+        plan,
+        options,
+        baseline_state,
+        factory_enabled,
+        super::guardrails::RefinementPolicy::default(),
+    )
+}
+
+/// Apply a planned refinement while enforcing an explicit [`super::guardrails::RefinementPolicy`].
+pub fn apply_refinement_plan_with_policy(
+    state: &mut HarnessState,
+    plan: RefinementPlan,
+    options: &RefineOptions,
+    baseline_state: Option<HarnessState>,
+    factory_enabled: bool,
+    policy: super::guardrails::RefinementPolicy,
+) -> RefinementResult {
     let scope = plan.rollback_scope.unwrap_or(if options.global {
         HarnessScope::Global
     } else {
@@ -307,6 +326,7 @@ pub fn apply_refinement_plan(
             scope: Some(scope),
             baseline_state,
             factory_enabled,
+            policy,
         },
     )
 }
@@ -549,6 +569,7 @@ mod tests {
                 scope: Some(HarnessScope::Local),
                 baseline_state: None,
                 factory_enabled: false,
+                ..ApplyOptions::default()
             },
         );
         let rollback = plan_refinement(
