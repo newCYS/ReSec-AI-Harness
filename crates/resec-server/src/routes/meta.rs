@@ -69,8 +69,13 @@ pub(crate) fn doc(state: &AppState) -> Response<ResponseBody> {
     json_response(StatusCode::OK, &openapi_document(state.version))
 }
 
-pub(crate) fn path_info(state: &AppState) -> Response<ResponseBody> {
+pub(crate) async fn path_info(state: &AppState) -> Response<ResponseBody> {
     let cwd = state.config.cwd.to_string_lossy().to_string();
+    let worktree = resec_core::vcs::vcs_info(&state.config.cwd)
+        .await
+        .ok()
+        .and_then(|info| info.root)
+        .map_or_else(|| cwd.clone(), |root| root.to_string_lossy().to_string());
     let config_dir = state.config.agent_dir.to_string_lossy().to_string();
     let sessions_dir = state
         .config
@@ -81,18 +86,21 @@ pub(crate) fn path_info(state: &AppState) -> Response<ResponseBody> {
         StatusCode::OK,
         &json!({
             "directory": cwd,
-            "worktree": cwd,
+            "worktree": worktree,
             "config": config_dir,
             "sessions": sessions_dir,
         }),
     )
 }
 
-pub(crate) fn project_current(state: &AppState) -> Response<ResponseBody> {
-    let worktree = state.config.cwd.to_string_lossy().to_string();
-    let name = state
-        .config
-        .cwd
+pub(crate) async fn project_current(state: &AppState) -> Response<ResponseBody> {
+    let root_path = resec_core::vcs::vcs_info(&state.config.cwd)
+        .await
+        .ok()
+        .and_then(|info| info.root)
+        .unwrap_or_else(|| state.config.cwd.clone());
+    let worktree = root_path.to_string_lossy().to_string();
+    let name = root_path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.is_empty())
@@ -100,7 +108,7 @@ pub(crate) fn project_current(state: &AppState) -> Response<ResponseBody> {
     json_response(
         StatusCode::OK,
         &json!({
-            "id": project_id_for_path(&state.config.cwd),
+            "id": project_id_for_path(&root_path),
             "worktree": worktree,
             "name": name,
         }),

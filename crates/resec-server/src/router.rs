@@ -8,7 +8,7 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::auth::{apply_cors_headers, check_basic_auth, resolve_cors_origin};
 use crate::routes::{
-    error_response, mcp, meta, no_content_response, session, sse, AppState, ResponseBody,
+    error_response, mcp, meta, no_content_response, session, sse, vcs, AppState, ResponseBody,
 };
 
 fn decode_path_segment(raw: &str) -> Option<String> {
@@ -109,8 +109,19 @@ async fn dispatch_route(state: &AppState, req: Request<Bytes>) -> Response<Respo
         (&Method::GET, ["global", "health"]) => meta::health(state).await,
         (&Method::GET, ["global", "event"]) => sse::stream_events(state, true),
         (&Method::GET, ["doc"]) => meta::doc(state),
-        (&Method::GET, ["path"]) => meta::path_info(state),
-        (&Method::GET, ["project", "current"]) => meta::project_current(state),
+        (&Method::GET, ["path"]) => meta::path_info(state).await,
+        (&Method::GET, ["project", "current"]) => meta::project_current(state).await,
+        (&Method::GET, ["vcs"]) => vcs::get_vcs(state, query).await,
+        (&Method::GET, ["experimental", "worktree"]) => vcs::list_worktrees_handler(state).await,
+        (&Method::POST, ["experimental", "worktree"]) => {
+            vcs::create_worktree_handler(state, &body).await
+        }
+        (&Method::DELETE, ["experimental", "worktree"]) => {
+            vcs::remove_worktree_handler(state, &body).await
+        }
+        (&Method::POST, ["experimental", "worktree", "reset"]) => {
+            vcs::reset_worktree_handler(state, &body).await
+        }
         (&Method::GET, ["config"]) => meta::config_get(state),
         (&Method::GET, ["config", "providers"] | ["provider"]) => meta::providers_list(state),
         (&Method::GET, ["agent"]) => meta::agents_list(state),

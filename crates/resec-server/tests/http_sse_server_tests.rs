@@ -1024,3 +1024,116 @@ async fn mcp_routes_cover_status_register_tools_lifecycle_and_errors() {
     mcp_task.abort();
     handle.shutdown().await;
 }
+
+async fn init_server_test_git_repo(repo: &Path) {
+    resec_core::vcs::vcs_init(repo, Some("main"))
+        .await
+        .expect("git init");
+    std::fs::write(repo.join("hello.txt"), "hello\n").expect("write hello.txt");
+    resec_core::vcs::vcs_commit_all(repo, "init", "Test User", "test@example.com")
+        .await
+        .expect("git commit");
+}
+
+#[tokio::test]
+async fn vcs_and_worktree_routes_lifecycle_and_containment() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (cwd, agent_dir, socket) = test_paths(dir.path(), "vcs");
+    init_server_test_git_repo(&cwd).await;
+    std::fs::write(cwd.join("hello.txt"), "modified\n").expect("modify hello.txt");
+
+    let _mock = start_mock_daemon(&socket).await;
+    let handle = start_server(ServerConfig::new(cwd.clone(), agent_dir, socket).with_port(0))
+        .await
+        .expect("start server");
+    let base = handle.base_url();
+    let client = reqwest::Client::new();
+
+    let sse_resp = client
+        .get(format!("{base}/event"))
+        .send()
+        .await
+        .expect("connect /event");
+    assert_eq!(sse_resp.status(), 200);
+
+    let vcs: Value = client
+        .get(format!("{base}/vcs?diff=1"))
+        .send()
+        .await
+        .expect("GET /vcs")
+        .json()
+        .await
+        .expect("vcs json");
+    assert_eq!(vcs["isGit"], true);
+    assert_eq!(vcs["branch"], "main");
+    assert!(vcs["diff"].as_str().is_some_and(|d| d.contains("modified")));
+
+    let created: Value = client
+        .post(format!("{base}/experimental/worktree"))
+        .json(&json!({ "name": "api-wt" }))
+        .send()
+        .await
+        .expect("POST /experimental/worktree")
+        .json()
+        .await
+        .expect("created json");
+    let wt_path = created["worktree"]["path"]
+        .as_str()
+        .expect("worktree path")
+        .to_string();
+    assert_eq!(created["worktree"]["isManaged"], true);
+
+    let events = read_sse_events_until(sse_resp, Duration::from_secs(5), |ev| {
+        ev.iter().any(|item| item["type"] == "worktree.ready")
+    })
+    .await;
+    assert!(events.iter().any(|item| item["type"] == "worktree.ready"));
+
+    let forbidden = client
+        .delete(format!("{base}/experimental/worktree"))
+        .json(&json!({ "directory": cwd.to_string_lossy().as_ref() }))
+        .send()
+        .await
+        .expect("DELETE main worktree");
+    assert_eq!(forbidden.status(), 403);
+
+    let listed: Value = client
+        .get(format!("{base}/experimental/worktree"))
+        .send()
+        .await
+        .expect("GET /experimental/worktree")
+        .json()
+        .await
+        .expect("list json");
+    assert_eq!(listed["worktrees"].as_array().map(Vec::len), Some(2));
+
+    let reset_resp = client
+        .post(format!("{base}/experimental/worktree/reset"))
+        .json(&json!({ "directory": wt_path }))
+        .send()
+        .await
+        .expect("POST reset");
+    assert_eq!(reset_resp.status(), 200);
+
+    let delete_resp = client
+        .delete(format!("{base}/experimental/worktree"))
+        .json(&json!({ "directory": wt_path }))
+        .send()
+        .await
+        .expect("DELETE managed worktree");
+    assert_eq!(delete_resp.status(), 200);
+
+    let doc: Value = client
+        .get(format!("{base}/doc"))
+        .send()
+        .await
+        .expect("GET /doc")
+        .json()
+        .await
+        .expect("doc json");
+    assert!(doc["paths"].get("/vcs").is_some());
+    assert!(doc["paths"].get("/experimental/worktree").is_some());
+    assert!(doc["paths"].get("/experimental/worktree/reset").is_some());
+
+    handle.shutdown().await;
+}

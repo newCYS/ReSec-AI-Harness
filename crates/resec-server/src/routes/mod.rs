@@ -20,6 +20,7 @@ pub(crate) mod mcp;
 pub(crate) mod meta;
 pub(crate) mod session;
 pub(crate) mod sse;
+pub(crate) mod vcs;
 
 pub(crate) type ResponseBody = BoxBody<Bytes, Infallible>;
 
