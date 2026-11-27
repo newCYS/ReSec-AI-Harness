@@ -49,7 +49,7 @@ stronger focus on sandboxed execution and durable sessions.
 | **Sessions** | Append-only JSONL tree with branches, fork/clone/move, portable JSON bundle import/export (with secret/path redaction), static HTML export, per-turn git-object workspace snapshots (`/undo`/`/redo` and diffs), a durable `resec-agent` turn loop (parallel/sequential tools, max-steps wrap-up, steering/follow-up queues, abort), layered system-prompt/context assembly (`static prefix` + `dynamic tail`, agent/instruction/skill/MCP gating, `resec prompt`), threshold and manual compaction with non-destructive tool-result pruning and recoverable pre-compaction history, `/btw`-style side questions without mutating main session history, prompt inbox queueing, background runs, interrupted-execution restart, and single-flight run coordination, corruption-tolerant reads and repair, `v1→v3` migration, SQLite WAL index with FTS5 search and usage summaries, and auto-titling via the small model. |
 | **CLI** | `resec` interactive, `resec run` (standalone and `--attach`), `--print`, `--mode text\|json\|rpc\|acp\|daemon`, `resec serve`, `resec acp`, session resume/fork/export, usage statistics (`resec stats`), model and auth management, prompt layer dump, doctor, daemon and schedule commands. |
 | **Daemon, HTTP & ACP** | Multi-client session supervisor with worker-per-session isolation, cross-platform Unix sockets and Windows named pipes, crash recovery, reattach, `resec-server` OpenCode-compatible HTTP/SSE API (`/global/health`, `/doc` OpenAPI, `/session`, `/event`, Basic Auth, CORS), and hardened `resec acp` JSON-RPC transport. |
-| **TUI** | A ported ratatui TUI is present in the tree; its OpenCode-parity phase work (P06) is still pending. |
+| **TUI** | Ratatui prompt-centric terminal UI with non-blocking first-paint/key-echo path, OpenCode-parity tool cards and unified diffs, interactive FIFO permission and question prompts (`never_unasked`-safe), `/model` and `/agent` (`Shift+Tab`, `set_agent`) pickers, `/resume` / `/sessions` list, 7 built-in themes (`prime`, `dark`, `light`, `tokyo-night`, `catppuccin`, `gruvbox`, `nord`) plus custom `~/.resec/themes/<name>.json` live-preview `/theme` picker, and the unified Agents View. |
 
 ---
 
@@ -297,12 +297,12 @@ Contribution rules of thumb:
 | **P03** | Config, agents, commands, instructions, permissions | Complete |
 | **P04** | Sessions, storage, revert/fork, compaction | Complete |
 | **P05** | Daemon supervisor contract, HTTP/SSE API, ACP, headless `resec run` | Complete |
+| **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View | Complete |
 
 ### What remains
 
 | Phase | Remaining work |
 |---|---|
-| **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View. |
 | **P07** | MCP manager and login, VCS/worktree integration, PTY sessions, formatters, and the plugin surface. |
 | **P08** | RLM core: Python REPL sidecar, persistent context variables, sub-agents as function calls, and the continual harness with `/refine`. |
 | **P09** | Cognitive orchestrator, dynamic knowledge graph, and the budgeted context compiler. |
@@ -315,7 +315,7 @@ Contribution rules of thumb:
 | **P16** | Product-grade OS sandboxes and structural verifier isolation (reward-hack resistance). |
 | **P17** | Benchmark tasksets, gold/no-op validation, parity diffs, hillclimbing, and the release pipeline. |
 
-Phases P06–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
+Phases P07–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
 chassis is not counted as complete until its phase verifier passes.
 
 ---
