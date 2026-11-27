@@ -30,12 +30,39 @@ pub(in crate::kernel::bootstrap) fn packaged_runtime_dir() -> Option<PathBuf> {
     .find(|candidate| candidate.join("pyproject.toml").exists())
 }
 
+fn cwd_ancestor_runtime_dirs() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(mut dir) = std::env::current_dir() else {
+        return found;
+    };
+    loop {
+        let candidate = dir.join("resec-runtime");
+        if candidate.join("pyproject.toml").exists() {
+            found.push(candidate);
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    found
+}
+
 fn runtime_candidate_dirs() -> Vec<PathBuf> {
     let mut candidates = packaged_runtime_dir().into_iter().collect::<Vec<_>>();
-    // Source checkouts keep the sidecar at the workspace root (TS resolves
-    // module-relative monorepo candidates the same way).
+    // Prefer an active checkout/worktree matching cwd before falling back to
+    // the compile-time workspace root (`source_checkout_root`), so fresh
+    // detached worktrees resolve their own `resec-runtime/`.
+    for candidate in cwd_ancestor_runtime_dirs() {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    // Source checkouts keep the sidecar at the workspace root.
     if let Some(root) = crate::packages::source_checkout_root() {
-        candidates.push(root.join("resec-runtime"));
+        let candidate = root.join("resec-runtime");
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
     }
     candidates
 }
