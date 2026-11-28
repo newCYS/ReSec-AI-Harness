@@ -1,198 +1,322 @@
-# ReSec AI
+<div align="center">
 
-**A Rust-native AI coding agent runtime with a terminal UI.**
+<img src="docs/assets/banner.svg" alt="ReSec AI: a Rust-native AI coding agent runtime with a terminal UI" width="100%">
 
-ReSec AI ships a single binary, `resec`, that combines an interactive terminal UI, a headless
-print mode, a background daemon with HTTP/SSE and ACP surfaces, and a provider-agnostic model
-layer. It is built as an OpenCode-compatible agent harness: the same configuration style, agent
-and command model, tool names, and permission semantics, implemented natively in Rust with a
-stronger focus on sandboxed execution and durable sessions.
+<br>
 
-> **Status: early development (`0.10.0`).** The workspace compiles, the completed phases below
-> have recorded verifier passes, and the session/tool/config layers are usable. The remaining
-> phases in the [roadmap](#roadmap-and-remaining-work) are not complete, and public APIs, wire
-> formats, and storage layouts may still change.
+[![CI](https://img.shields.io/github/actions/workflow/status/newCYS/ReSec-AI-Harness/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/newCYS/ReSec-AI-Harness/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-0.10.0-22d3ee?style=flat-square)](Cargo.toml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-a78bfa?style=flat-square)](#license)
+[![Rust](https://img.shields.io/badge/rust-2021%20edition-f74c00?style=flat-square&logo=rust&logoColor=white)](Cargo.toml)
+[![unsafe](https://img.shields.io/badge/unsafe-forbidden-34d399?style=flat-square)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-64748b?style=flat-square)](.github/workflows/ci.yml)
+[![Status](https://img.shields.io/badge/status-early%20development-fbbf24?style=flat-square)](#roadmap)
 
----
+**One binary. Any model. Every tool call checked in Rust, not just in the prompt.**
 
-## Why ReSec AI
+[Quick start](#quick-start) ·
+[Features](#what-you-get) ·
+[Architecture](#architecture) ·
+[Security](#security-model) ·
+[RLM](#rlm-and-the-continual-harness) ·
+[Roadmap](#roadmap) ·
+[Contributing](#development)
 
-- **Provider-agnostic.** Anthropic, OpenAI, Google Gemini, Vertex AI, Azure OpenAI, AWS Bedrock,
-  Mistral, and a long tail of OpenAI-compatible providers and local runners. Credentials can come
-  from environment variables, a saved credential store, or OAuth/PKCE flows.
-- **OpenCode-compatible by design.** `resec.json` and `opencode.json`, `.resec/` and `.opencode/`
-  roots, markdown agents/commands/skills, `AGENTS.md`/`CLAUDE.md` instructions, and the familiar
-  tool surface (`read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, …).
-- **Durable sessions.** An append-only JSONL session tree is the source of truth; a rebuildable
-  SQLite index adds fast listing, usage summaries, and FTS5 search.
-- **Security-first execution.** Every external program runs through `resec-sandbox` with closed
-  stdin, deadlines, output caps, and process-group teardown. Permissions are enforced in Rust,
-  not only in prompts, with path guards and "never unasked" protections.
-- **No phone-home by default.** Telemetry is local and off by default; no analytics beacon or
-  hard-coded vendor update endpoint is required to run the agent.
+</div>
 
----
+<br>
 
-## Feature overview
+<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 9 of 18 roadmap phases verified" width="100%">
+
+<br>
+
+`resec` is a coding agent that runs in your terminal, headless in scripts, or as a background daemon behind an HTTP/SSE and ACP API. It talks to Anthropic, OpenAI, Gemini, Bedrock, Mistral and a long tail of OpenAI-compatible providers. It reads the same `opencode.json`, `AGENTS.md` and markdown agents you may already have, and it runs every external program through a sandbox with deadlines and output caps.
+
+> [!NOTE]
+> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P08 have recorded verifier passes, and the session, tool, config, daemon and TUI layers are usable. Phases P09 to P17 are not done. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
+
+<br>
+
+## What you get
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🔌 Provider-agnostic
+Anthropic, OpenAI (Chat and Responses), Azure OpenAI, Gemini, Vertex AI, AWS Bedrock, Mistral, plus presets for OpenRouter, Ollama, LM Studio, vLLM, DeepSeek, Groq, Cerebras, Together and xAI. Keys from env vars, a credential store, or OAuth/PKCE.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧩 OpenCode-compatible
+`resec.json` and `opencode.json`, `.resec/` and `.opencode/` roots, markdown agents, commands and skills, `AGENTS.md` and `CLAUDE.md` discovery, and the familiar tool names and permission semantics.
+
+</td>
+<td width="33%" valign="top">
+
+### 🛡️ Security-first execution
+Permissions are ordered allow/ask/deny rules enforced in Rust. Paths are contained to the workspace, shell commands are parsed into resources, and every process runs through `resec-sandbox`.
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+
+### 💾 Durable sessions
+An append-only JSONL tree is the source of truth. A rebuildable SQLite index (WAL, FTS5) adds listing, search and usage summaries. Per-turn git-object snapshots power `/undo` and `/redo`.
+
+</td>
+<td width="33%" valign="top">
+
+### 🖥️ A terminal UI that stays fast
+First paint and key echo never await network, disk sync or telemetry, and a hanging-sink test guards that. Tool cards, unified diffs, interactive permission prompts, pickers and 7 themes.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧠 RLM and a continual harness
+An isolated Python REPL kernel lets the agent spawn sub-agents as function calls, run state-machine workflows, and refine its own harness behind guardrails and rollback.
+
+</td>
+</tr>
+</table>
+
+<details>
+<summary><b>Full feature matrix</b></summary>
+
+<br>
 
 | Area | Implemented today |
 |---|---|
-| **Workspace** | 16-crate Rust workspace, `unsafe_code = "forbid"`, pedantic Clippy, one-way crate layering enforced by `cargo xtask layers`, supply-chain and secrets gates. |
-| **Providers** | Anthropic Messages, OpenAI Chat Completions and Responses, Azure OpenAI, Google Gemini, Vertex AI, AWS Bedrock, Mistral, plus OpenAI-compatible presets (OpenRouter, Ollama, LM Studio, vLLM, DeepSeek, Groq, Cerebras, Together, xAI). Streaming SSE, parallel tool calls, thinking levels, retries/failover, quota parking. |
-| **Auth** | API-key discovery, saved credential store, Google loopback PKCE, Anthropic, GitHub Copilot, OpenAI Codex, and xAI OAuth flows. |
-| **Models** | Live model catalog with cache, offline snapshot, transport pinning, and per-model prompt rules. Token and cost accounting with cached-token multipliers. |
-| **Tools** | OpenCode-parity `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `webfetch`, `websearch`, `todowrite`, `question`, `skill`, `subagent`, `schedule_*`, `list_mcp_resources`, `read_mcp_resource`, plus a 20-tool conformance suite and Gemini schema round-trip checks. |
-| **Sandbox** | `resec-sandbox::process` with closed stdin, wall/idle deadlines, bounded output capture, file spill, cancellation, and Job Object/process-group kill. |
-| **Configuration** | `resec.json` + `opencode.json`, JSONC stripping, `{env:VAR}` / `{file:path}` substitution, layered precedence, config watching, and `.resec`/`.opencode`/`.claude`/`.agents` discovery. |
-| **Agents & commands** | Built-in `build`, `plan`, `general`, `explore`, `compaction`, `title`, and `summary` agents; markdown-defined agents, commands, and skills; `@name` subagent dispatch; `AGENTS.md`/`CLAUDE.md` instruction discovery. |
-| **Permissions** | Ordered last-match-wins allow/ask/deny rules, saved grants (global/project), shell resource scanning, workspace path guards, symlink containment, and never-unasked protections for sensitive paths and commands. |
-| **Sessions** | Append-only JSONL tree with branches, fork/clone/move, portable JSON bundle import/export (with secret/path redaction), static HTML export, per-turn git-object workspace snapshots (`/undo`/`/redo` and diffs), a durable `resec-agent` turn loop (parallel/sequential tools, max-steps wrap-up, steering/follow-up queues, abort), layered system-prompt/context assembly (`static prefix` + `dynamic tail`, agent/instruction/skill/MCP gating, `resec prompt`), threshold and manual compaction with non-destructive tool-result pruning and recoverable pre-compaction history, `/btw`-style side questions without mutating main session history, prompt inbox queueing, background runs, interrupted-execution restart, and single-flight run coordination, corruption-tolerant reads and repair, `v1→v3` migration, SQLite WAL index with FTS5 search and usage summaries, and auto-titling via the small model. |
-| **CLI** | `resec` interactive, `resec run` (standalone and `--attach`), `--print`, `--mode text\|json\|rpc\|acp\|daemon`, `resec serve`, `resec acp`, session resume/fork/export, usage statistics (`resec stats`), model and auth management, prompt layer dump, doctor, daemon and schedule commands. |
-| **Daemon, HTTP & ACP** | Multi-client session supervisor with worker-per-session isolation, cross-platform Unix sockets and Windows named pipes, crash recovery, reattach, `resec-server` OpenCode-compatible HTTP/SSE API (`/global/health`, `/doc` OpenAPI, `/session`, `/event`, `/mcp`, `/vcs`, `/experimental/worktree`, `/pty`, `/formatter`, `/plugin`, Basic Auth, CORS), and hardened `resec acp` JSON-RPC transport. |
-| **Integrations & Extensibility** | Native Rust MCP JSON-RPC 2.0 client/manager (stdio and Streamable HTTP/SSE with endpoint-bound auth), Git VCS inspection and containment-enforced managed worktrees, sandboxed interactive PTY sessions with cursor ring buffers, configurable `$FILE` code formatters, and `plugin.use`-gated subprocess/in-process plugins with lifecycle hooks, fault isolation, and custom tool definitions. |
-| **TUI** | Ratatui prompt-centric terminal UI with non-blocking first-paint/key-echo path, OpenCode-parity tool cards and unified diffs, interactive FIFO permission and question prompts (`never_unasked`-safe), `/model` and `/agent` (`Shift+Tab`, `set_agent`) pickers, `/resume` / `/sessions` list, 7 built-in themes (`prime`, `dark`, `light`, `tokyo-night`, `catppuccin`, `gruvbox`, `nord`) plus custom `~/.resec/themes/<name>.json` live-preview `/theme` picker, and the unified Agents View. |
-| **RLM & Continual Harness** | Isolated Python REPL kernel (`resec-runtime`, `RESEC-KERNEL-SNAPSHOT-V2` snapshots with stdlib `pickle` fallback, `rlm.kg` / `rlm.env` host hooks), `/mode` (`classic` / `rlm`) execution-mode gating, daemon-supervised RLM child sessions with `rlm-ledger` crash recovery and nuclear-family `agent_message` steering, vendor-neutral System One `decision-api`, autonomous/goal continuations with quality gates, cron standing rules, and guardrail-protected `/refine` + rollback. |
+| **Providers** | Anthropic Messages, OpenAI Chat Completions and Responses, Azure OpenAI, Google Gemini, Vertex AI, AWS Bedrock, Mistral, and 10 OpenAI-compatible presets. Streaming SSE, parallel tool calls, thinking levels, retries and failover, quota parking. |
+| **Auth** | API-key discovery, saved credential store, Google loopback PKCE, Anthropic, GitHub Copilot, OpenAI Codex and xAI OAuth flows. |
+| **Models** | Live catalog with cache, offline snapshot, transport pinning, per-model prompt rules, token and cost accounting with cached-token multipliers. |
+| **Tools** | `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `webfetch`, `websearch`, `todowrite`, `question`, `skill`, `subagent`, `schedule_*`, `list_mcp_resources`, `read_mcp_resource`, with a 20-tool conformance suite and Gemini schema round-trip checks. |
+| **Config** | `resec.json` + `opencode.json`, JSONC, `{env:VAR}` and `{file:path}` substitution, layered precedence, live config watching, `.resec`/`.opencode`/`.claude`/`.agents` discovery. |
+| **Agents** | Built-in `build`, `plan`, `general`, `explore`, `compaction`, `title`, `summary`. Markdown-defined agents, commands and skills. `@name` subagent dispatch. |
+| **Sessions** | Branch, fork, clone and move. Portable JSON bundle import/export with secret and path redaction. Static HTML export. Threshold and manual compaction with recoverable pre-compaction history. `/btw` side questions that never touch main history. Prompt inbox, background runs, interrupted-run restart, single-flight coordination, corruption-tolerant reads and repair, `v1` to `v3` migration. |
+| **Daemon, HTTP, ACP** | Supervisor with a worker per session, Unix sockets and Windows named pipes, crash recovery and reattach. OpenCode-compatible HTTP/SSE API with OpenAPI docs at `/doc`, Basic Auth and CORS. Hardened `resec acp` JSON-RPC transport. |
+| **Integrations** | Native Rust MCP client (stdio and Streamable HTTP/SSE), Git VCS inspection, managed worktrees, sandboxed PTY sessions, `$FILE` formatters, and `plugin.use`-gated plugins with lifecycle hooks and fault isolation. |
+| **TUI** | Ratatui prompt-centric UI, OpenCode-parity tool cards and diffs, FIFO permission and question prompts, `/model`, `/agent`, `/resume`, `/sessions`, live-preview `/theme`, and the Agents View. |
 
----
+</details>
 
-## Architecture
+<br>
 
-```text
-                            resec (binary / composition root)
-              ┌──────────────────────┼──────────────────────┐
-              │                      │                      │
-          resec-tui             resec-cli             resec-server
-        terminal UI          commands, modes       HTTP/SSE, OpenAPI
-                                                            │
-                                                            ▼
-                                                      resec-daemon
-                                                 supervisor + worker
-                                                     per session
-                                                            │
-                                                            ▼
-                                                      resec-core
-                                          session engine, prompts, skills,
-                                          commands, compaction, kernel
-              ┌───────────────┬───────────────┬───────────┴───────┬──────────────┐
-              │               │               │                   │              │
-         resec-agent     resec-tools     resec-config        resec-perm    resec-store
-              │               │               │                   │              │
-          resec-ai       resec-sandbox   resec-models        resec-testkit   resec-types
-              └───────────────┴───────────────┴───────────────────┴──────────────┘
-                                          resec-telemetry
-```
+## See it
 
-Dependency direction is one-way and checked in CI by `cargo xtask layers`.
+<div align="center">
+<img src="docs/assets/terminal.svg" alt="Illustrative rendering of the ReSec AI terminal UI" width="92%">
+<br>
+<sub><i>Illustrative rendering of the TUI flow: tool cards, a unified diff, and a permission prompt. Not a captured screenshot.</i></sub>
+</div>
 
-| Crate | Responsibility |
-|---|---|
-| `resec-types` | Shared domain and wire vocabulary. |
-| `resec-telemetry` | Local event schema, queueing, and sinks. |
-| `resec-ai` | Provider APIs, streaming, OAuth, model registry, usage accounting. |
-| `resec-models` | Live model catalog: fetch, cache, offline snapshot, pinning. |
-| `resec-agent` | Provider-independent agent loop with steer/follow-up/abort. |
-| `resec-sandbox` | Sandboxed process execution and runtime security. |
-| `resec-perm` | Permission rules, shell resource extraction, saved grants, path guards. |
-| `resec-config` | Config schema, layered discovery, markdown agent/command/skill loaders. |
-| `resec-store` | Append-only JSONL session tree and rebuildable SQLite index. |
-| `resec-tools` | Discrete OpenCode-parity tools and the tool registry. |
-| `resec-core` | Session engine, prompts, skills, instructions, commands, compaction, kernel. |
-| `resec-daemon` | Session supervisor, worker processes, wire protocol, ACP. |
-| `resec-server` | OpenCode-compatible HTTP/SSE server, OpenAPI docs, Basic Auth, and daemon bridge. |
-| `resec-tui` | Terminal UI. |
-| `resec-testkit` | Scripted faux provider harness and test fixtures. |
-| `resec-cli` | The `resec` binary and command surface. |
-| `xtask` | Architecture, lock-order, secrets, attribution, and CI gates. |
+<br>
 
----
+## Quick start
 
-## Getting started
-
-### Prerequisites
-
-- Rust stable (the workspace uses the 2021 edition).
-- A C toolchain, because SQLite is compiled from source: MSVC Build Tools on Windows,
-  Xcode Command Line Tools on macOS, or `build-essential` on Linux.
-- Git.
-
-### Build
+**Prerequisites:** Rust stable, a C toolchain (SQLite is compiled from source: `build-essential` on Linux, Xcode Command Line Tools on macOS, MSVC Build Tools on Windows), and Git.
 
 ```bash
 git clone git@github.com:newCYS/ReSec-AI-Harness.git
 cd ReSec-AI-Harness
 cargo build --release
-./target/release/resec --version
-# ReSec AI 0.10.0
+./target/release/resec --version      # ReSec AI 0.10.0
 ```
 
-On Windows:
+<details>
+<summary>Windows, or install onto your <code>PATH</code></summary>
 
 ```powershell
 cargo build --release
 .\target\release\resec.exe --version
 ```
 
-Optionally install the binary on `PATH`:
-
 ```bash
 cargo install --path crates/resec-cli --locked
 ```
 
-### Configure a model
+</details>
 
-ReSec reads credentials from the environment or from its credential store:
-
-```bash
-export ANTHROPIC_API_KEY="..."      # or OPENAI_API_KEY, GEMINI_API_KEY, ...
-resec auth login                    # interactive OAuth / saved credentials
-resec auth list
-resec models --available            # only models with usable credentials
-```
-
-Then start the agent from any project directory:
+**Connect a model, then start in any project directory:**
 
 ```bash
-resec
+export ANTHROPIC_API_KEY="..."        # or OPENAI_API_KEY, GEMINI_API_KEY, ...
+resec auth login                      # interactive OAuth / saved credentials
+resec models --available              # only models with usable credentials
+
+cd ~/your/project && resec
 ```
 
-### Headless & server use
+### Ways to run it
 
-```bash
-resec run "Summarize the session storage design"
-resec run --format json "List the tools that can modify files"
-resec -p "Run a single print prompt"
-resec --continue
-resec --resume <session-id>
+| You want | Run |
+|---|---|
+| Interactive TUI | `resec` |
+| One-shot, scriptable | `resec run "Summarize the session storage design"` |
+| Machine-readable output | `resec run --format json "List the tools that can modify files"` |
+| Print mode | `resec -p "Run a single print prompt"` |
+| Pick up where you left off | `resec --continue` or `resec --resume <session-id>` |
+| HTTP/SSE API server | `resec serve --port 4096` |
+| Attach to a running server | `resec run --attach http://127.0.0.1:4096 "Inspect the open session"` |
+| JSON-RPC over ACP (editors) | `resec acp` |
+| See the assembled system prompt | `resec prompt` |
+| Diagnose your setup | `resec doctor` |
 
-# Start the HTTP/SSE API server and attach from another terminal
-resec serve --port 4096
-resec run --attach http://127.0.0.1:4096 "Inspect the open session"
+Modes are also selectable with `--mode text|json|rpc|acp|daemon`.
 
-# Start the JSON-RPC ACP server
-resec acp
+```mermaid
+flowchart LR
+    U1["Terminal (TUI)"] --> CLI
+    U2["Scripts / CI<br/>resec run, -p"] --> CLI
+    U3["Editors<br/>resec acp"] --> CLI
+    U4["Other clients<br/>HTTP + SSE"] --> SRV["resec-server"]
+    CLI["resec-cli<br/>composition root"] --> D["resec-daemon<br/>supervisor"]
+    SRV --> D
+    D --> W1["worker<br/>session A"]
+    D --> W2["worker<br/>session B"]
+    D --> W3["worker<br/>session N"]
+    W1 & W2 & W3 --> CORE["resec-core<br/>session engine"]
 ```
 
-Inspect the assembled system prompt and its layer breakdown:
+<br>
 
-```bash
-resec prompt
+## Architecture
+
+<img src="docs/assets/layers.svg" alt="Layered crate architecture, tiers T0 to T9" width="100%">
+
+<br>
+
+Sixteen crates, each owning one area. Dependency direction is one-way, and CI fails the build if a crate reaches upward. The tiers above also reserve slots for the crates that later roadmap phases will add.
+
+<details>
+<summary><b>Crate responsibilities</b></summary>
+
+<br>
+
+| Crate | Responsibility | Rust LOC |
+|---|---|---:|
+| [`resec-types`](crates/resec-types) | Shared domain and wire vocabulary. | 13.5K |
+| [`resec-telemetry`](crates/resec-telemetry) | Local event schema, queueing and sinks. | 4.3K |
+| [`resec-ai`](crates/resec-ai) | Provider APIs, streaming, OAuth, model registry, usage accounting. | 42.7K |
+| [`resec-models`](crates/resec-models) | Live model catalog: fetch, cache, offline snapshot, pinning. | 4.9K |
+| [`resec-agent`](crates/resec-agent) | Provider-independent agent loop with steer, follow-up and abort. | 7.0K |
+| [`resec-sandbox`](crates/resec-sandbox) | Sandboxed process execution. | 1.7K |
+| [`resec-perm`](crates/resec-perm) | Permission rules, shell resource extraction, saved grants, path guards. | 9.5K |
+| [`resec-config`](crates/resec-config) | Config schema, layered discovery, markdown agent/command/skill loaders. | 4.4K |
+| [`resec-store`](crates/resec-store) | Append-only JSONL session tree and rebuildable SQLite index. | 5.1K |
+| [`resec-tools`](crates/resec-tools) | OpenCode-parity tools and the registry. | 18.7K |
+| [`resec-core`](crates/resec-core) | Session engine, prompts, skills, instructions, commands, compaction, kernel. | 165.7K |
+| [`resec-daemon`](crates/resec-daemon) | Session supervisor, worker processes, wire protocol, ACP. | 160.8K |
+| [`resec-server`](crates/resec-server) | OpenCode-compatible HTTP/SSE server, OpenAPI docs, Basic Auth, daemon bridge. | 5.4K |
+| [`resec-tui`](crates/resec-tui) | Terminal UI. | 142.0K |
+| [`resec-testkit`](crates/resec-testkit) | Scripted faux provider harness and fixtures. | 1.2K |
+| [`resec-cli`](crates/resec-cli) | The `resec` binary and command surface. | 79.7K |
+| [`xtask`](xtask) | Architecture, lock-order, secrets, attribution and CI gates. | 1.9K |
+
+</details>
+
+<br>
+
+## Security model
+
+An agent that can run shell commands needs more than a polite system prompt. In ReSec AI every tool call walks the same gauntlet, and each stage is ordinary Rust code with tests.
+
+```mermaid
+flowchart LR
+    A["Model proposes<br/>a tool call"] --> B{"Permission engine<br/>ordered rules<br/>last match wins"}
+    B -- deny --> X["Blocked"]
+    B -- ask --> C["Interactive prompt<br/>never_unasked-safe"]
+    B -- allow --> D
+    C --> D["PathGuard<br/>workspace containment<br/>symlink escapes<br/>protected paths"]
+    D --> E["Shell scanner<br/>parse into resources<br/>opaque = fail closed"]
+    E --> F["resec-sandbox<br/>closed stdin, deadlines,<br/>output caps, process-group kill"]
+    F --> G["Result streamed back<br/>and recorded in the session"]
 ```
 
-Run diagnostics:
+| Layer | What it enforces |
+|---|---|
+| **Permissions are code** | Ordered allow/ask/deny rules with last-match-wins semantics. Grants are saved per project or per user. |
+| **Path containment** | `PathGuard` keeps file operations inside the workspace, rejects symlink escapes, and protects `.git/hooks`, `~/.ssh`, read-only reference trees and root deletion. |
+| **Shell scanning** | Commands are parsed into resources before they run. Opaque or dynamic commands fail closed, and sensitive operations require an explicit prompt. |
+| **Process isolation** | External programs run through `resec-sandbox::process`: closed stdin, wall and idle deadlines, bounded output with file spill, cancellation, and process-group or Job Object teardown. Tool execution never calls `std::process::Command` directly. |
+| **No hidden telemetry** | Telemetry is a local file sink and is off by default. There is no analytics beacon and no required vendor update endpoint. |
+| **Clean-room discipline** | Porting and reverse-engineering features are scoped to software you own or may lawfully analyse. DRM and licence circumvention and key extraction are out of scope. A GPL-licensed research reference is a behavioural spec only; none of its code is linked or translated. |
+| **Reward-hack discipline** | An agent never edits, reads or weakens the verifier that scores it. |
 
-```bash
-resec doctor
+<br>
+
+## RLM and the continual harness
+
+Beyond the classic agent loop, `resec` ships a Recursive Language Model runtime. The agent gets a persistent Python REPL kernel (the [`resec-runtime`](resec-runtime) sidecar) and can treat other agents as function calls.
+
+```mermaid
+flowchart TB
+    T["Agent turn"] --> K["Python REPL kernel<br/>persistent variables, pickle snapshots"]
+    K -->|"rlm.spawn()"| C1["child session"]
+    K -->|"rlm.spawn()"| C2["child session"]
+    K -->|"rlm.factory.run()"| F["Factory<br/>state-machine / DAG of children"]
+    C1 & C2 -->|"rlm.collect()"| K
+    C1 <-. "agent_message" .-> C2
+    L[("rlm-ledger<br/>crash recovery")] -.-> C1 & C2
+    T -->|"repeated failure<br/>or reusable tactic"| R["/refine"]
+    R --> H["Harness entry<br/>guardrails + rollback"]
+    H -.-> T
 ```
 
----
+- **Sub-agents as function calls.** `rlm.spawn`, `rlm.collect`, `rlm.find_models` and friends run daemon-supervised child sessions, with `rlm-ledger` crash recovery and parent, sibling and child steering through `agent_message`.
+- **Factory workflows.** Validated machine or DAG specs run as spawned child agents. Bundled examples: `builder` (parallel section writers fanned in to a collector), `pr-manager` and `review-sweep`.
+- **Goals and autonomy.** `/goal` and `/autonomous` continue work inside one run, behind quality gates and budgets.
+- **Continual harness.** `/refine` persists a repeated failure or a reusable tactic as a harness entry, with guardrails and rollback.
+- **System One decision API.** An experimental, vendor-neutral fast-loop pattern: a small model picks actions from observations while the parent routes goals.
+
+<details>
+<summary><b>Bundled kernel skills</b></summary>
+
+<br>
+
+| Skill | Purpose |
+|---|---|
+| `agent-message` | Message a parent, siblings or direct children through the daemon. |
+| `agent-observe` | Read-only roster and bounded previews of reachable agents. |
+| `attach-image` | Load an image into the model's context (vision-capable models). |
+| `compact` | Check context usage and compact from the REPL. |
+| `decision-api` | Experimental System 1 / System 2 low-latency loop. |
+| `edit` | Replace an exact, unique string in a file from the kernel. |
+| `factory` | Run state-machine workflows of spawned child agents. |
+| `goal` | Read or complete the persistent thread goal. |
+| `mcp` | Call any MCP service generically from Python. |
+| `refine` | Trigger continual harness refinement. |
+| `rlm-heartbeat` | Manage agent-owned heartbeats. |
+| `skill-creator` | Create, validate and install markdown or Python-backed skills. |
+| `websearch` | Web search through the Serper API via `/mcp`. |
+
+</details>
+
+<br>
+
+## Sessions that survive crashes
+
+```mermaid
+flowchart LR
+    S["Session events"] --> J[("JSONL tree<br/>append-only<br/>source of truth")]
+    J --> I[("SQLite index<br/>WAL + FTS5<br/>rebuildable")]
+    S --> G["Per-turn git-object<br/>workspace snapshot"]
+    I --> Q["resec stats<br/>/resume, /sessions<br/>full-text search"]
+    G --> U["/undo, /redo,<br/>diffs"]
+    J --> X["Bundle export<br/>(secrets and paths redacted)<br/>HTML export"]
+```
+
+If the index is lost, it is rebuilt from the JSONL. If a file is damaged, reads tolerate it and repair tooling exists. Compaction never destroys history: tool-result pruning is non-destructive and pre-compaction history stays recoverable.
+
+<br>
 
 ## Configuration
 
-ReSec reads `resec.json` and, for compatibility, `opencode.json`. Configuration is merged in
-layers (managed → global → project → `$RESEC_CONFIG` → inline environment) and supports JSONC
-comments plus `{env:VAR}` and `{file:path}` substitution.
+`resec.json` (or `opencode.json`) is merged in layers: managed, global, project, `$RESEC_CONFIG`, then inline environment. JSONC comments and `{env:VAR}` / `{file:path}` substitution work everywhere.
 
-```json
+```jsonc
 {
   "model": "anthropic/claude-sonnet-4-5",
   "small_model": "anthropic/claude-haiku-4-5",
@@ -209,118 +333,106 @@ comments plus `{env:VAR}` and `{file:path}` substitution.
 }
 ```
 
-Markdown agents, commands, and skills live under `.resec/`, `.opencode/`, `.claude/`, or
-`.agents/` and are loaded with YAML frontmatter. `AGENTS.md` and `CLAUDE.md` files are discovered
-from the working directory upward, nearest file winning.
+Markdown agents, commands and skills live under `.resec/`, `.opencode/`, `.claude/` or `.agents/` with YAML frontmatter. `AGENTS.md` and `CLAUDE.md` are discovered from the working directory upward, nearest file winning.
 
----
+**Themes:** `prime`, `dark`, `light`, `tokyo-night`, `catppuccin`, `gruvbox`, `nord`, plus your own in `~/.resec/themes/<name>.json` with a live-preview `/theme` picker.
 
-## Security model
-
-- **Permissions are code.** Every tool call is checked against an ordered ruleset with
-  last-match-wins semantics. Rules can allow, ask, or deny, and saved grants are scoped to a
-  project or the user.
-- **Path containment.** `PathGuard` keeps file operations inside the workspace, rejects symlink
-  escapes, and protects `.git/hooks`, `~/.ssh`, read-only reference trees, and root deletion.
-- **Shell scanning.** Commands are parsed into resources before execution; opaque or dynamic
-  commands fail closed, and sensitive operations require an explicit prompt.
-- **Process isolation.** External programs run through `resec-sandbox` with closed stdin,
-  deadlines, output caps, and process-group/Job Object teardown. Direct `std::process::Command`
-  is not used for tool execution.
-- **No hidden telemetry.** Telemetry is a local file sink and is off by default. There is no
-  analytics phone-home and no required vendor update beacon.
-- **Clean-room discipline.** Porting and reverse-engineering features are scoped to software the
-  user owns or may lawfully analyse. DRM/licence circumvention and key extraction are out of
-  scope. The GPL-licensed reference project used during research is a behavioural spec only; no
-  code from it is linked or translated.
-
----
-
-## Repository layout
-
-```text
-crates/        Rust workspace (16 crates)
-xtask/         Build, architecture, and integrity gates
-vendor/        Patched crossterm (terminal input timeout fix)
-skills/        Bundled kernel skills
-docs/          Branding specification and audit
-scripts/       CI sharding tools and one-time porting helpers
-.github/       CI workflow
-```
-
-The internal build plan, the per-unit specifications, and the third-party reference checkouts are
-intentionally **not** published in this repository.
-
----
+<br>
 
 ## Development
 
-The merge gate mirrors CI:
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo xtask layers      # one-way crate dependency DAG
-cargo xtask locks       # lock acquisition ordering
-cargo xtask secrets     # secret-pattern scan
-cargo xtask notices     # attribution and clean-room shingle gate
-cargo xtask ci          # the CI aggregate
-```
-
-or simply:
+The merge gate mirrors CI, and all of it runs from one command:
 
 ```bash
 make check
 ```
 
-Additional targets: `make deny` (supply-chain advisories and licences), `make windows-cross`,
-and `make windows-msvc-cross`.
-
-Contribution rules of thumb:
-
-- One unit of work per branch and pull request; never commit directly to `main`.
-- A change is done only when the named verifier passes in a fresh worktree.
-- Bug fixes include a regression test that fails without the fix.
-- No `unsafe`, no `todo!()`, no stubs, and no `unwrap()`/`expect()` on input-derived data in
-  non-test code.
-
----
-
-## Roadmap and remaining work
-
-### Completed phases
-
-| Phase | Scope | State |
+| Gate | Command | Catches |
 |---|---|---|
-| **P00** | Bootstrap, rebrand, workspace gates, CI | Complete |
-| **P01** | Provider-agnostic model layer, auth, catalog, usage | Complete |
-| **P02** | OpenCode-parity toolset and sandboxed process runner | Complete |
-| **P03** | Config, agents, commands, instructions, permissions | Complete |
-| **P04** | Sessions, storage, revert/fork, compaction | Complete |
-| **P05** | Daemon supervisor contract, HTTP/SSE API, ACP, headless `resec run` | Complete |
-| **P06** | TUI parity: first-paint budget, prompt-centric layout, tool cards, diffs, permission prompts, model/agent pickers, session list, themes, and the Agents View | Complete |
-| **P07** | MCP manager and login, VCS/worktree integration, PTY sessions, formatters, and the plugin surface | Complete |
-| **P08** | RLM core: Python REPL sidecar, persistent context variables, sub-agents as function calls, and the continual harness with `/refine` | Complete |
+| Format | `cargo fmt --all --check` | Style drift |
+| Lint | `cargo clippy --workspace --all-targets -- -D warnings` | Pedantic Clippy findings |
+| Tests | `cargo test --workspace` | Regressions |
+| Layers | `cargo xtask layers` | A crate depending upward |
+| Locks | `cargo xtask locks` | Lock acquisition order violations |
+| Secrets | `cargo xtask secrets` | Secret patterns in the tree |
+| Notices | `cargo xtask notices` | Missing attribution and clean-room overlap |
+| Supply chain | `make deny` | Advisories and licence violations (`cargo-deny`) |
+| Cross-compile | `make windows-cross`, `make windows-msvc-cross` | Windows breakage from Linux |
 
-### What remains
+CI runs clippy on Linux, macOS and Windows, shards the test suite, smoke-tests macOS and Windows, and cross-checks `x86_64-pc-windows-gnu`.
 
-| Phase | Remaining work |
+<details>
+<summary><b>Engineering rules</b></summary>
+
+<br>
+
+- `unsafe_code = "forbid"` workspace-wide.
+- No `todo!()`, stubs, swallowed errors, or `unwrap()`/`expect()`/`panic!` on input-derived data in non-test code.
+- One owned area per crate. `resec-types` is the only shared vocabulary crate.
+- Files stay under 2,000 lines, and modules are named for what they own (never `utils` or `common`).
+- Every external program runs through `resec-sandbox::process`.
+- The UI critical path (first paint, key echo) never awaits network, disk sync or telemetry.
+- No secrets or personal data in code, logs, tests or fixtures.
+- "Verifiers over self-assessment": a unit is done only when its named verifier passes in a fresh worktree, and the agent that writes the code does not certify it.
+- A bug fix ships with a regression test that fails without the fix.
+- One unit of work per branch and pull request. Never commit directly to `main`.
+
+</details>
+
+<br>
+
+## Roadmap
+
+<img src="docs/assets/roadmap.svg" alt="Roadmap: phases P00 to P08 complete, P09 to P17 planned" width="100%">
+
+<br>
+
+The roadmap is deliberately honest: code that exists in the ported chassis is not counted as complete until its phase verifier passes.
+
+<details>
+<summary><b>What each remaining phase delivers</b></summary>
+
+<br>
+
+| Phase | Scope |
 |---|---|
-| **P09** | Cognitive orchestrator, dynamic knowledge graph, and the budgeted context compiler. |
-| **P10** | `Agent`/`Env`/`Episode`/`Trace` abstractions, agentic judging, proposer–solver self-play, and user simulation. |
-| **P11** | Sentinel agent team (orchestrator plus coding, security-testing, devops, infrastructure, and documentation specialists) with an enforced security gate. |
-| **P12** | Craft agent: evidence-backed study, clean-room rebuild, check, and refine loop. |
-| **P13** | Binary porting pipeline: triage, ABI/import model, shim generation, relink/patch, and differential tests. |
-| **P14** | Shader translation across GLSL/HLSL/WGSL/MSL/SPIR-V, rendered differential tests, and a spec-driven RDNA→SPIR-V path. |
-| **P15** | Secure-coding pillar: find, prove, and fix vulnerabilities with evaluated results. |
-| **P16** | Product-grade OS sandboxes and structural verifier isolation (reward-hack resistance). |
-| **P17** | Benchmark tasksets, gold/no-op validation, parity diffs, hillclimbing, and the release pipeline. |
+| **P09** | Cognitive orchestrator, dynamic knowledge graph, budgeted context compiler. |
+| **P10** | `Agent`/`Env`/`Episode`/`Trace` abstractions, agentic judging, proposer-solver self-play, user simulation. |
+| **P11** | Sentinel agent team (orchestrator plus coding, security-testing, devops, infrastructure and documentation specialists) with an enforced security gate. |
+| **P12** | Craft agent: evidence-backed study, clean-room rebuild, check and refine loop. |
+| **P13** | Binary porting pipeline: triage, ABI/import model, shim generation, relink and patch, differential tests. |
+| **P14** | Shader translation across GLSL, HLSL, WGSL, MSL and SPIR-V, with rendered differential tests. |
+| **P15** | Secure-coding pillar: find, prove and fix vulnerabilities with evaluated results. |
+| **P16** | Product-grade OS sandboxes and structural verifier isolation. |
+| **P17** | Benchmark tasksets, gold and no-op validation, parity diffs, hillclimbing, release pipeline. |
 
-Phases P09–P17 are sequenced. The roadmap is deliberately honest: code that exists in the ported
-chassis is not counted as complete until its phase verifier passes.
+</details>
 
----
+<br>
+
+## Repository layout
+
+```text
+ReSec-AI-Harness/
+├── crates/          16 Rust crates (the workspace)
+├── xtask/           architecture, lock-order, secrets and attribution gates
+├── resec-runtime/   Python RLM kernel sidecar and factory machines
+├── skills/          13 bundled kernel skills
+├── vendor/          patched crossterm (caps the kitty-support query poll at 250 ms)
+├── docs/            branding spec, audit, README assets
+├── scripts/         CI sharding tools and one-time porting helpers
+└── .github/         CI workflow
+```
+
+The internal build plan, per-unit specifications and third-party reference checkouts are intentionally not published in this repository.
+
+<br>
+
+## Heritage
+
+ReSec AI's chassis was adapted from permissively licensed upstream projects (MIT and MIT OR Apache-2.0), keeping their copyright headers. OpenCode served as a behaviour and wire-shape specification and was re-implemented in Rust rather than transliterated. A GPL-2.0-only project was used as a specification only, and none of its code was copied, translated or paraphrased. The `cargo xtask notices` gate enforces attribution and checks for clean-room overlap.
+
+<br>
 
 ## License
 
@@ -331,6 +443,10 @@ Licensed under either of
 
 at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
-this project by you, as defined in the Apache-2.0 license, shall be dual-licensed as above,
-without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.
+
+<br>
+
+<div align="center">
+<sub>Built in Rust 🦀 &nbsp;·&nbsp; every tool call checked before it runs</sub>
+</div>

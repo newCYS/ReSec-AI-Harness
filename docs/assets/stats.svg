@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 150" width="1280" height="150" role="img" aria-label="Project statistics">
+<defs>
+<linearGradient id="g0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity="0.22"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0.04"/></linearGradient>
+<linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa" stop-opacity="0.22"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0.04"/></linearGradient>
+<linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399" stop-opacity="0.22"/><stop offset="1" stop-color="#34d399" stop-opacity="0.04"/></linearGradient>
+<linearGradient id="g3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f472b6" stop-opacity="0.22"/><stop offset="1" stop-color="#f472b6" stop-opacity="0.04"/></linearGradient>
+<linearGradient id="g4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbbf24" stop-opacity="0.22"/><stop offset="1" stop-color="#fbbf24" stop-opacity="0.04"/></linearGradient>
+</defs>
+<g transform="translate(0.0 15)">
+<rect width="236" height="120" rx="16" fill="#0b1224"/>
+<rect width="236" height="120" rx="16" fill="url(#g0)" stroke="#22d3ee" stroke-opacity="0.55"/>
+<rect x="20" y="0" width="44" height="4" rx="2" fill="#22d3ee"/>
+<text x="118.0" y="64" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#22d3ee">670K+</text>
+<text x="118.0" y="94" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#cbd5e1">lines of Rust</text>
+</g>
+<g transform="translate(261.0 15)">
+<rect width="236" height="120" rx="16" fill="#0b1224"/>
+<rect width="236" height="120" rx="16" fill="url(#g1)" stroke="#a78bfa" stroke-opacity="0.55"/>
+<rect x="20" y="0" width="44" height="4" rx="2" fill="#a78bfa"/>
+<text x="118.0" y="64" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#a78bfa">16</text>
+<text x="118.0" y="94" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#cbd5e1">crates, one-way DAG</text>
+</g>
+<g transform="translate(522.0 15)">
+<rect width="236" height="120" rx="16" fill="#0b1224"/>
+<rect width="236" height="120" rx="16" fill="url(#g2)" stroke="#34d399" stroke-opacity="0.55"/>
+<rect x="20" y="0" width="44" height="4" rx="2" fill="#34d399"/>
+<text x="118.0" y="64" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#34d399">5,800+</text>
+<text x="118.0" y="94" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#cbd5e1">test functions</text>
+</g>
+<g transform="translate(783.0 15)">
+<rect width="236" height="120" rx="16" fill="#0b1224"/>
+<rect width="236" height="120" rx="16" fill="url(#g3)" stroke="#f472b6" stroke-opacity="0.55"/>
+<rect x="20" y="0" width="44" height="4" rx="2" fill="#f472b6"/>
+<text x="118.0" y="64" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#f472b6">forbid</text>
+<text x="118.0" y="94" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#cbd5e1">unsafe_code, workspace-wide</text>
+</g>
+<g transform="translate(1044.0 15)">
+<rect width="236" height="120" rx="16" fill="#0b1224"/>
+<rect width="236" height="120" rx="16" fill="url(#g4)" stroke="#fbbf24" stroke-opacity="0.55"/>
+<rect x="20" y="0" width="44" height="4" rx="2" fill="#fbbf24"/>
+<text x="118.0" y="64" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#fbbf24">9 / 18</text>
+<text x="118.0" y="94" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#cbd5e1">roadmap phases verified</text>
+</g>
+</svg>
