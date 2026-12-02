@@ -6,3 +6,4 @@
 
 pub mod index;
 pub mod jsonl;
+pub mod kg;
