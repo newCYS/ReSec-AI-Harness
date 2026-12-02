@@ -684,6 +684,7 @@ fn wire_recovery_handlers(
         RlmWiring {
             model_registry: None,
             subagent_host: Some(Arc::clone(children) as Arc<dyn RlmSubagentHost>),
+            kg_store: None,
         },
         None,
         None,

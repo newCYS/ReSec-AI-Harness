@@ -67,6 +67,7 @@ pub mod formatter;
 pub mod goals;
 pub mod instructions;
 pub mod kernel;
+pub mod kg;
 pub mod mcp;
 pub mod models;
 pub mod modes;

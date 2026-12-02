@@ -307,6 +307,7 @@ async fn one_million_token_haystack_analyzed_in_rlm_mode_under_8k_main_context()
         RlmWiring {
             model_registry: None,
             subagent_host: Some(Arc::new(ShardScannerHost::new())),
+            kg_store: None,
         },
         None,
         None,

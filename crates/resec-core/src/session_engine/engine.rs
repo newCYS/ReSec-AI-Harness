@@ -220,6 +220,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         super::runtime_wiring::RlmWiring {
             model_registry: None,
             subagent_host: config.rlm_subagent_host.clone(),
+            kg_store: None,
         },
         config.queued_goal_context_purge.clone(),
         config.cron_store.clone(),

@@ -26,8 +26,8 @@ use super::host_requests::SessionBinding;
 use super::rlm_host::{register_rlm_host_handlers, RlmHostBridge, RlmSubagentHost};
 use super::runtime::SessionRuntime;
 
-/// RLM inputs the session composition supplies: a shared model registry and the daemon
-/// child-session host; defaults derive from `agent_dir` or the no-children behavior.
+/// RLM inputs the session composition supplies: a shared model registry, the daemon
+/// child-session host, and optional knowledge-graph store; defaults derive from `agent_dir`.
 #[derive(Default)]
 pub struct RlmWiring {
     /// Registry `rlm.find_models` searches. Defaults to the `agent_dir` catalog.
@@ -35,6 +35,8 @@ pub struct RlmWiring {
     /// Child-session machinery backing `rlm.spawn`/`rlm.create_session` and
     /// the roster/collect/delete surface.
     pub subagent_host: Option<Arc<dyn RlmSubagentHost>>,
+    /// Persistent knowledge-graph handle backing `rlm.kg.*` host requests.
+    pub kg_store: Option<crate::kg::SharedKgStore>,
 }
 
 /// The embedding's cron wiring for the kernel's `rlm_heartbeat.*` host
@@ -87,10 +89,17 @@ pub struct SessionKernelWiring {
     /// The child-usage attribution producer the daemon's children
     /// registry drives after the engine is built.
     pub rlm_usage: Arc<super::rlm_usage::RlmChildUsageAttributions>,
+    /// Session knowledge-graph store wired into `rlm.kg.*` host handlers.
+    pub kg_store: crate::kg::SharedKgStore,
 }
 
-/// Build the session runtime and register the `goal.*`, `rlm_heartbeat.*`, and `rlm.*`
-/// host handlers; `goal_complete_purge` is the embedding's queued-goal-context purge.
+/// Build the session runtime and register the `goal.*`, `rlm_heartbeat.*`, `rlm.*`,
+/// and `kg.*` host handlers; `goal_complete_purge` is the embedding's queued-goal-context purge.
+///
+/// # Panics
+///
+/// Panics only when no explicit `kg_store` was supplied, opening `knowledge-graph.sqlite` fails,
+/// and the in-memory `SQLite` fallback also fails to initialize.
 #[must_use]
 pub fn wire_session_runtime(
     session: SessionManager,
@@ -140,6 +149,7 @@ pub fn wire_session_runtime(
         || Arc::new(AgentCronJobStore::new(agent_dir.join("cron-jobs.json"))),
         |wiring| wiring.store,
     );
+    let kg_session_id = (!binding.session_id.is_empty()).then(|| binding.session_id.clone());
     let mut runtime = SessionRuntime::new(&session, cron_store, active_session_id, binding);
     if let Some(purge) = goal_complete_purge {
         runtime.set_goal_complete_purge(purge);
@@ -177,12 +187,30 @@ pub fn wire_session_runtime(
         rlm_usage.clone(),
     ));
     register_rlm_host_handlers(&mut handlers, &rlm_bridge);
+    let kg_store = rlm.kg_store.unwrap_or_else(|| {
+        let db_path = agent_dir.join("knowledge-graph.sqlite");
+        let store = match crate::kg::KnowledgeGraphStore::open(&db_path) {
+            Ok(store) => store,
+            Err(err) => {
+                tracing::warn!(
+                    path = %db_path.display(),
+                    error = %err,
+                    "falling back to in-memory knowledge graph store"
+                );
+                crate::kg::KnowledgeGraphStore::in_memory()
+                    .expect("in-memory sqlite knowledge graph fallback")
+            }
+        };
+        Arc::new(std::sync::Mutex::new(store))
+    });
+    crate::kg::register_kg_host_handlers(Arc::clone(&kg_store), kg_session_id, &mut handlers);
     SessionKernelWiring {
         session,
         handlers,
         runtime,
         rlm: rlm_bridge,
         rlm_usage,
+        kg_store,
     }
 }
 
