@@ -9,6 +9,7 @@
 pub mod ai;
 pub mod cognitive;
 pub mod daemon;
+pub mod eval;
 pub mod goal;
 pub mod incident;
 pub mod kg;

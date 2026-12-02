@@ -63,6 +63,7 @@ pub mod commands;
 pub mod context_compiler;
 pub mod cron;
 pub mod doctor;
+pub mod env;
 pub mod export_html;
 pub mod formatter;
 pub mod goals;
