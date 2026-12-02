@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
-//! Evaluation environments, bounded episode runners, trace persistence, and isolated judging.
+//! Evaluation environments, bounded episode runners, trace persistence, judging, and self-play.
 
 pub mod judge;
 pub mod runner;
+pub mod self_play;
 
 pub use judge::{
     validate_rubric, CriterionRule, DeterministicRubricJudge, PanelJudge, PanelVerdict, TraceJudge,
@@ -12,4 +13,8 @@ pub use judge::{
 pub use runner::{
     read_trace_jsonl, verify_trace_integrity, write_trace_jsonl, EpisodeConfig, EpisodeRunner,
     EvalAgent, EvalEnv, ScriptedEnv, ScriptedEvalAgent,
+};
+pub use self_play::{
+    adapt_difficulty, proposer_learnability_reward, CurriculumProposer, SelfPlayArena,
+    SelfPlayConfig, SelfPlaySummary, TaskProposer,
 };
