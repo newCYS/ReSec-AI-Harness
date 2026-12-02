@@ -26,14 +26,14 @@
 
 <br>
 
-<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 9 of 18 roadmap phases verified" width="100%">
+<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 10 of 18 roadmap phases verified" width="100%">
 
 <br>
 
 `resec` is a coding agent that runs in your terminal, headless in scripts, or as a background daemon behind an HTTP/SSE and ACP API. It talks to Anthropic, OpenAI, Gemini, Bedrock, Mistral and a long tail of OpenAI-compatible providers. It reads the same `opencode.json`, `AGENTS.md` and markdown agents you may already have, and it runs every external program through a sandbox with deadlines and output caps.
 
 > [!NOTE]
-> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P08 have recorded verifier passes, and the session, tool, config, daemon and TUI layers are usable. Phases P09 to P17 are not done. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
+> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P09 have recorded verifier passes, and the session, tool, config, daemon and TUI layers are usable. Phases P10 to P17 are not done. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
 
 <br>
 
@@ -99,6 +99,7 @@ An isolated Python REPL kernel lets the agent spawn sub-agents as function calls
 | **Daemon, HTTP, ACP** | Supervisor with a worker per session, Unix sockets and Windows named pipes, crash recovery and reattach. OpenCode-compatible HTTP/SSE API with OpenAPI docs at `/doc`, Basic Auth and CORS. Hardened `resec acp` JSON-RPC transport. |
 | **Integrations** | Native Rust MCP client (stdio and Streamable HTTP/SSE), Git VCS inspection, managed worktrees, sandboxed PTY sessions, `$FILE` formatters, and `plugin.use`-gated plugins with lifecycle hooks and fault isolation. |
 | **TUI** | Ratatui prompt-centric UI, OpenCode-parity tool cards and diffs, FIFO permission and question prompts, `/model`, `/agent`, `/resume`, `/sessions`, live-preview `/theme`, and the Agents View. |
+| **Orchestrator & KG** | Cognitive orchestrator with task routing, DAG plan validation/replanning, budgeted context compiler with immutable prefix caching, and persistent SQLite/FTS5 knowledge graph wired to `rlm.kg.*`. |
 
 </details>
 
@@ -383,7 +384,7 @@ CI runs clippy on Linux, macOS and Windows, shards the test suite, smoke-tests m
 
 ## Roadmap
 
-<img src="docs/assets/roadmap.svg" alt="Roadmap: phases P00 to P08 complete, P09 to P17 planned" width="100%">
+<img src="docs/assets/roadmap.svg" alt="Roadmap: phases P00 to P09 complete, P10 to P17 planned" width="100%">
 
 <br>
 
@@ -396,7 +397,6 @@ The roadmap is deliberately honest: code that exists in the ported chassis is no
 
 | Phase | Scope |
 |---|---|
-| **P09** | Cognitive orchestrator, dynamic knowledge graph, budgeted context compiler. |
 | **P10** | `Agent`/`Env`/`Episode`/`Trace` abstractions, agentic judging, proposer-solver self-play, user simulation. |
 | **P11** | Sentinel agent team (orchestrator plus coding, security-testing, devops, infrastructure and documentation specialists) with an enforced security gate. |
 | **P12** | Craft agent: evidence-backed study, clean-room rebuild, check and refine loop. |
