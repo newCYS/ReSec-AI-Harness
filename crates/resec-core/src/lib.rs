@@ -72,6 +72,7 @@ pub mod kg;
 pub mod mcp;
 pub mod models;
 pub mod modes;
+pub mod orchestrator;
 pub mod packages;
 pub mod platform;
 pub mod plugin;
