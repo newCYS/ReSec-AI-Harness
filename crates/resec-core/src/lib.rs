@@ -78,6 +78,7 @@ pub mod orchestrator;
 pub mod packages;
 pub mod platform;
 pub mod plugin;
+pub mod porting;
 pub mod prompts;
 pub mod pty;
 pub mod refinement;
