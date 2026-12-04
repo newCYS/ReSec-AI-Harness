@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 356" width="1280" height="356" role="img" aria-label="Roadmap: phases P00 to P11 complete, P12 to P17 planned">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 356" width="1280" height="356" role="img" aria-label="Roadmap: phases P00 to P12 complete, P13 to P17 planned">
 <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070b16"/><stop offset="1" stop-color="#0f1730"/></linearGradient><linearGradient id="bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
 <rect width="1280" height="356" rx="20" fill="url(#bg)" stroke="#334155" stroke-opacity="0.7"/>
 <text x="40" y="44" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#e2e8f0">Roadmap</text>
 <text x="1240" y="44" text-anchor="end" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#94a3b8">A phase counts only once its verifier passes in a fresh worktree</text>
 <rect x="40" y="64" width="1200" height="12" rx="6" fill="#1e293b"/>
-<rect x="40" y="64" width="800.0" height="12" rx="6" fill="url(#bar)"/>
-<text x="850.0" y="75" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#6ee7b7">12 of 18 phases complete</text>
+<rect x="40" y="64" width="866.7" height="12" rx="6" fill="url(#bar)"/>
+<text x="916.7" y="75" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#6ee7b7">13 of 18 phases complete</text>
 <rect x="40" y="104" width="128" height="108" rx="14" fill="#34d399" fill-opacity="0.10" stroke="#34d399" stroke-opacity="0.7"/>
 <circle cx="146" cy="126" r="11" fill="#34d399"/><path d="M141 126 l4 4 l7 -8" stroke="#06281d" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="56" y="134" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="800" fill="#6ee7b7">P00</text>
@@ -58,10 +58,10 @@
 <circle cx="414" cy="246" r="11" fill="#34d399"/><path d="M409 246 l4 4 l7 -8" stroke="#06281d" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="324" y="254" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="800" fill="#6ee7b7">P11</text>
 <text x="324" y="282" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#e2e8f0">Sentinel team</text>
-<rect x="442" y="224" width="128" height="108" rx="14" fill="none" stroke="#64748b" stroke-opacity="0.8" stroke-dasharray="5 5"/>
-<circle cx="548" cy="246" r="9" fill="none" stroke="#64748b" stroke-width="2"/>
-<text x="458" y="254" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="800" fill="#94a3b8">P12</text>
-<text x="458" y="282" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#cbd5e1">Craft agent</text>
+<rect x="442" y="224" width="128" height="108" rx="14" fill="#34d399" fill-opacity="0.10" stroke="#34d399" stroke-opacity="0.7"/>
+<circle cx="548" cy="246" r="11" fill="#34d399"/><path d="M543 246 l4 4 l7 -8" stroke="#06281d" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="458" y="254" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="800" fill="#6ee7b7">P12</text>
+<text x="458" y="282" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#e2e8f0">Craft agent</text>
 <rect x="576" y="224" width="128" height="108" rx="14" fill="none" stroke="#64748b" stroke-opacity="0.8" stroke-dasharray="5 5"/>
 <circle cx="682" cy="246" r="9" fill="none" stroke="#64748b" stroke-width="2"/>
 <text x="592" y="254" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace" font-size="18" font-weight="800" fill="#94a3b8">P13</text>
