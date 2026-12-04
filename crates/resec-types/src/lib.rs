@@ -8,6 +8,7 @@
 
 pub mod ai;
 pub mod cognitive;
+pub mod craft;
 pub mod daemon;
 pub mod eval;
 pub mod goal;

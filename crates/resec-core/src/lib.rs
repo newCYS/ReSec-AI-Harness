@@ -61,6 +61,7 @@ pub mod auth;
 pub mod autonomous;
 pub mod commands;
 pub mod context_compiler;
+pub mod craft;
 pub mod cron;
 pub mod doctor;
 pub mod env;
