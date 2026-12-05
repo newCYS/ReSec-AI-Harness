@@ -17,6 +17,7 @@ pub mod kg;
 pub mod memory_release;
 pub mod platform;
 pub mod porting;
+pub mod sec_coding;
 pub mod sentinel;
 pub mod session;
 pub mod shader;

@@ -83,6 +83,7 @@ pub mod prompts;
 pub mod pty;
 pub mod refinement;
 pub mod resources;
+pub mod sec_coding;
 pub mod sentinel;
 pub mod session;
 pub mod session_engine;
