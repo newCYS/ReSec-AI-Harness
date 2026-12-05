@@ -19,6 +19,7 @@ pub mod platform;
 pub mod porting;
 pub mod sentinel;
 pub mod session;
+pub mod shader;
 pub mod skill_blocks;
 pub mod slash_commands;
 pub mod themes;

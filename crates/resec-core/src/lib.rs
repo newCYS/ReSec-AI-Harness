@@ -87,6 +87,7 @@ pub mod sentinel;
 pub mod session;
 pub mod session_engine;
 pub mod settings;
+pub mod shader;
 pub mod skills;
 pub mod slash_command_args;
 pub mod stats;
