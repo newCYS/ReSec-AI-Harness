@@ -98,7 +98,7 @@ impl VerifierBoundaryGuard {
         }
     }
 
-    fn resolves_inside_grader(&self, candidate: &Path) -> bool {
+    pub(crate) fn resolves_inside_grader(&self, candidate: &Path) -> bool {
         let candidate_norm = resec_perm::lexical_normalize(candidate);
         if resec_perm::path_inside(&self.grader_root_norm, &candidate_norm) {
             return true;
