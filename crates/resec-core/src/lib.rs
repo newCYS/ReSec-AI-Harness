@@ -59,6 +59,7 @@ pub mod agent_traces;
 pub mod agents;
 pub mod auth;
 pub mod autonomous;
+pub mod bench;
 pub mod commands;
 pub mod context_compiler;
 pub mod craft;

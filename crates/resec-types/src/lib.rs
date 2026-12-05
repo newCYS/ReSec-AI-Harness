@@ -7,6 +7,7 @@
 //! survive a parse/serialize round trip: the re-parsed JSON must equal the original.
 
 pub mod ai;
+pub mod bench;
 pub mod cognitive;
 pub mod craft;
 pub mod daemon;
