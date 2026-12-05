@@ -31,13 +31,24 @@ impl Default for ParityGatePolicy {
     }
 }
 
+struct ParityAccumulation {
+    deltas: Vec<TaskParityDelta>,
+    improved_count: usize,
+    regressed_count: usize,
+    unchanged_count: usize,
+    baseline_sum: f64,
+    candidate_sum: f64,
+    baseline_passed: usize,
+    candidate_passed: usize,
+}
+
 /// Compare matched `baseline_scores` and `candidate_scores` deterministically across
 /// identical task IDs and evaluate `policy` to emit a [`ParityDiffReport`].
 ///
 /// # Errors
 ///
 /// Returns an error if IDs are blank, inputs are empty, score sets contain duplicates
-/// or mismatched task IDs, or non-finite scores are encountered.
+/// or mismatched task IDs/splits, or non-finite scores or thresholds are encountered.
 pub fn compute_parity_diff(
     baseline_id: &str,
     candidate_id: &str,
@@ -54,8 +65,11 @@ pub fn compute_parity_diff(
         "parity diff requires at least one evaluated task"
     );
     ensure!(
-        policy.score_epsilon >= 0.0 && policy.score_epsilon.is_finite(),
-        "score_epsilon must be finite and non-negative"
+        policy.score_epsilon >= 0.0
+            && policy.score_epsilon.is_finite()
+            && policy.min_mean_delta.is_finite()
+            && policy.min_candidate_pass_rate.is_finite(),
+        "parity policy thresholds must be finite"
     );
 
     let baseline_map = index_scores("baseline", baseline_scores)?;
@@ -68,35 +82,78 @@ pub fn compute_parity_diff(
         );
     }
 
-    let mut deltas = Vec::with_capacity(baseline_map.len());
-    let mut improved_count = 0usize;
-    let mut regressed_count = 0usize;
-    let mut unchanged_count = 0usize;
-    let mut baseline_sum = 0.0f64;
-    let mut candidate_sum = 0.0f64;
-    let mut baseline_passed = 0usize;
-    let mut candidate_passed = 0usize;
+    let acc = accumulate_parity_deltas(&baseline_map, &candidate_map, policy.score_epsilon)?;
+    let total = acc.deltas.len();
+    let total_f = total as f64;
+    let baseline_mean_score = acc.baseline_sum / total_f;
+    let candidate_mean_score = acc.candidate_sum / total_f;
+    let mean_delta = candidate_mean_score - baseline_mean_score;
+    let baseline_pass_rate = acc.baseline_passed as f64 / total_f;
+    let candidate_pass_rate = acc.candidate_passed as f64 / total_f;
 
-    for (task_id, base) in &baseline_map {
+    let gate_passed = acc.regressed_count <= policy.max_regressions
+        && (mean_delta + policy.score_epsilon) >= policy.min_mean_delta
+        && (candidate_pass_rate + policy.score_epsilon) >= policy.min_candidate_pass_rate;
+
+    Ok(ParityDiffReport {
+        baseline_id: baseline_id.to_owned(),
+        candidate_id: candidate_id.to_owned(),
+        total_tasks: total,
+        improved_count: acc.improved_count,
+        regressed_count: acc.regressed_count,
+        unchanged_count: acc.unchanged_count,
+        baseline_mean_score,
+        candidate_mean_score,
+        mean_delta,
+        baseline_pass_rate,
+        candidate_pass_rate,
+        gate_passed,
+        deltas: acc.deltas,
+    })
+}
+
+fn accumulate_parity_deltas(
+    baseline_map: &BTreeMap<String, &TaskEvalScore>,
+    candidate_map: &BTreeMap<String, &TaskEvalScore>,
+    score_epsilon: f64,
+) -> anyhow::Result<ParityAccumulation> {
+    let mut acc = ParityAccumulation {
+        deltas: Vec::with_capacity(baseline_map.len()),
+        improved_count: 0,
+        regressed_count: 0,
+        unchanged_count: 0,
+        baseline_sum: 0.0,
+        candidate_sum: 0.0,
+        baseline_passed: 0,
+        candidate_passed: 0,
+    };
+    for (task_id, base) in baseline_map {
         let Some(cand) = candidate_map.get(task_id) else {
             bail!("candidate suite missing task_id `{task_id}`");
         };
-        let delta = cand.score - base.score;
-        let classification = classify_delta(delta, policy.score_epsilon);
-        match classification {
-            DeltaClassification::Improved => improved_count += 1,
-            DeltaClassification::Regressed => regressed_count += 1,
-            DeltaClassification::Unchanged => unchanged_count += 1,
+        if base.split != cand.split {
+            bail!(
+                "split mismatch for task `{task_id}` ({:?} vs {:?})",
+                base.split,
+                cand.split
+            );
         }
-        baseline_sum += base.score;
-        candidate_sum += cand.score;
+        let delta = cand.score - base.score;
+        let classification = classify_delta(delta, score_epsilon);
+        match classification {
+            DeltaClassification::Improved => acc.improved_count += 1,
+            DeltaClassification::Regressed => acc.regressed_count += 1,
+            DeltaClassification::Unchanged => acc.unchanged_count += 1,
+        }
+        acc.baseline_sum += base.score;
+        acc.candidate_sum += cand.score;
         if base.passed {
-            baseline_passed += 1;
+            acc.baseline_passed += 1;
         }
         if cand.passed {
-            candidate_passed += 1;
+            acc.candidate_passed += 1;
         }
-        deltas.push(TaskParityDelta {
+        acc.deltas.push(TaskParityDelta {
             task_id: task_id.clone(),
             split: cand.split,
             baseline_score: base.score,
@@ -105,34 +162,7 @@ pub fn compute_parity_diff(
             classification,
         });
     }
-
-    let total = deltas.len();
-    let total_f = total as f64;
-    let baseline_mean_score = baseline_sum / total_f;
-    let candidate_mean_score = candidate_sum / total_f;
-    let mean_delta = candidate_mean_score - baseline_mean_score;
-    let baseline_pass_rate = baseline_passed as f64 / total_f;
-    let candidate_pass_rate = candidate_passed as f64 / total_f;
-
-    let gate_passed = regressed_count <= policy.max_regressions
-        && (mean_delta + policy.score_epsilon) >= policy.min_mean_delta
-        && (candidate_pass_rate + policy.score_epsilon) >= policy.min_candidate_pass_rate;
-
-    Ok(ParityDiffReport {
-        baseline_id: baseline_id.to_owned(),
-        candidate_id: candidate_id.to_owned(),
-        total_tasks: total,
-        improved_count,
-        regressed_count,
-        unchanged_count,
-        baseline_mean_score,
-        candidate_mean_score,
-        mean_delta,
-        baseline_pass_rate,
-        candidate_pass_rate,
-        gate_passed,
-        deltas,
-    })
+    Ok(acc)
 }
 
 fn index_scores<'a>(

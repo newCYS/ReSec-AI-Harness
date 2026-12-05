@@ -3,12 +3,18 @@
 use resec_core::bench::{compute_parity_diff, ParityGatePolicy};
 use resec_types::bench::{DeltaClassification, TaskEvalScore, TaskSplit};
 
-fn score(task_id: &str, value: f64, passed: bool) -> TaskEvalScore {
+#[derive(Clone, Copy)]
+enum TaskOutcome {
+    Passed,
+    Failed,
+}
+
+fn score(task_id: &str, value: f64, outcome: TaskOutcome) -> TaskEvalScore {
     TaskEvalScore {
         task_id: task_id.to_owned(),
         split: TaskSplit::HeldOut,
         score: value,
-        passed,
+        passed: matches!(outcome, TaskOutcome::Passed),
         latency_ms: 120,
         cost_microusd: 500,
     }
@@ -17,14 +23,14 @@ fn score(task_id: &str, value: f64, passed: bool) -> TaskEvalScore {
 #[test]
 fn passes_parity_gate_when_candidate_improves_without_regressions() {
     let baseline = vec![
-        score("t1", 0.5, false),
-        score("t2", 1.0, true),
-        score("t3", 0.25, false),
+        score("t1", 0.5, TaskOutcome::Failed),
+        score("t2", 1.0, TaskOutcome::Passed),
+        score("t3", 0.25, TaskOutcome::Failed),
     ];
     let candidate = vec![
-        score("t3", 1.0, true),
-        score("t1", 1.0, true),
-        score("t2", 1.0, true),
+        score("t3", 1.0, TaskOutcome::Passed),
+        score("t1", 1.0, TaskOutcome::Passed),
+        score("t2", 1.0, TaskOutcome::Passed),
     ];
 
     let report = compute_parity_diff(
@@ -55,8 +61,14 @@ fn passes_parity_gate_when_candidate_improves_without_regressions() {
 
 #[test]
 fn blocks_parity_gate_on_regression_and_rejects_mismatched_tasks() {
-    let baseline = vec![score("t1", 1.0, true), score("t2", 0.5, false)];
-    let regressed_cand = vec![score("t1", 0.5, false), score("t2", 1.0, true)];
+    let baseline = vec![
+        score("t1", 1.0, TaskOutcome::Passed),
+        score("t2", 0.5, TaskOutcome::Failed),
+    ];
+    let regressed_cand = vec![
+        score("t1", 0.5, TaskOutcome::Failed),
+        score("t2", 1.0, TaskOutcome::Passed),
+    ];
 
     let report = compute_parity_diff(
         "base-v1",
@@ -69,7 +81,10 @@ fn blocks_parity_gate_on_regression_and_rejects_mismatched_tasks() {
     assert!(!report.gate_passed);
     assert_eq!(report.regressed_count, 1);
 
-    let mismatched = vec![score("t1", 1.0, true), score("t_other", 1.0, true)];
+    let mismatched = vec![
+        score("t1", 1.0, TaskOutcome::Passed),
+        score("t_other", 1.0, TaskOutcome::Passed),
+    ];
     assert!(compute_parity_diff(
         "base-v1",
         "cand-mismatch",
