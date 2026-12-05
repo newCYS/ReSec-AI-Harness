@@ -26,14 +26,14 @@
 
 <br>
 
-<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 15 of 18 roadmap phases verified" width="100%">
+<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 16 of 18 roadmap phases verified" width="100%">
 
 <br>
 
 `resec` is a coding agent that runs in your terminal, headless in scripts, or as a background daemon behind an HTTP/SSE and ACP API. It talks to Anthropic, OpenAI, Gemini, Bedrock, Mistral and a long tail of OpenAI-compatible providers. It reads the same `opencode.json`, `AGENTS.md` and markdown agents you may already have, and it runs every external program through a sandbox with deadlines and output caps.
 
 > [!NOTE]
-> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P14 have recorded verifier passes, and the session, tool, config, daemon and TUI layers are usable. Phases P15 to P17 are not done. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
+> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P15 have recorded verifier passes, and the session, tool, config, daemon and TUI layers are usable. Phases P16 to P17 are not done. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
 
 <br>
 
@@ -105,6 +105,7 @@ An isolated Python REPL kernel lets the agent spawn sub-agents as function calls
 | **Craft Agent** | Clean-room boundary guard (`PathGuard`), SHA-256 evidence ledger, frozen `CleanRoomEnvelope` with 6-word shingle provenance checks, P11 security-gated rebuild verification, and iterative build-check-refine loop with SQLite KG persistence. |
 | **Binary Porting** | Pure-Rust bounds-checked ELF64/PE64/Mach-O 64 triage, ABI import validation, clean-room Sentinel-gated Rust shim generation, atomic SHA-256 relink/patch plans with inverse rollback, and differential verification with SQLite KG persistence. |
 | **Shader Translation** | Typed SSA shader IR with SHA-256 addressing, clean-room 5-target translation (`GLSL`, `HLSL`, `WGSL`, `MSL`, `SPIR-V` assembly), deterministic fragment rasterizer with pixel-level differential verification, and SQLite KG persistence. |
+| **Secure Coding** | Deterministic 7-class CWE vulnerability finder with secret redaction, non-weaponized proof harness, exact-once remediation synthesis and patching, precision/recall/fix-rate evaluation, P11 Sentinel gating, and SQLite KG persistence. |
 
 </details>
 
@@ -389,7 +390,7 @@ CI runs clippy on Linux, macOS and Windows, shards the test suite, smoke-tests m
 
 ## Roadmap
 
-<img src="docs/assets/roadmap.svg" alt="Roadmap: phases P00 to P14 complete, P15 to P17 planned" width="100%">
+<img src="docs/assets/roadmap.svg" alt="Roadmap: phases P00 to P15 complete, P16 to P17 planned" width="100%">
 
 <br>
 
@@ -402,7 +403,6 @@ The roadmap is deliberately honest: code that exists in the ported chassis is no
 
 | Phase | Scope |
 |---|---|
-| **P15** | Secure-coding pillar: find, prove and fix vulnerabilities with evaluated results. |
 | **P16** | Product-grade OS sandboxes and structural verifier isolation. |
 | **P17** | Benchmark tasksets, gold and no-op validation, parity diffs, hillclimbing, release pipeline. |
 
