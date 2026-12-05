@@ -69,6 +69,7 @@ pub mod export_html;
 pub mod formatter;
 pub mod goals;
 pub mod instructions;
+pub mod isolation;
 pub mod kernel;
 pub mod kg;
 pub mod mcp;
