@@ -463,6 +463,25 @@ fn parse_module_header(source: &str, prefix: &str) -> String {
     "shader_module".to_owned()
 }
 
+#[derive(Clone, Copy)]
+enum IoDirection {
+    Input,
+    Output,
+}
+
+#[derive(Clone, Copy)]
+enum OutputSyntax {
+    Bare,
+    HlslOutput,
+    MslOutStage,
+}
+
+enum SpirvMetaAction {
+    EntryPoint(String),
+    Handled,
+    NotMeta,
+}
+
 fn vec4_f32_ty() -> ShaderType {
     ShaderType::Vec4(ShaderScalarType::F32)
 }
@@ -495,7 +514,7 @@ fn parse_glsl(source: &str) -> Result<ShaderModuleIr, String> {
             entry_point = Some(name.to_owned());
             continue;
         }
-        let op = parse_c_like_op(line, "vec4 ", "", &bindings, false)?;
+        let op = parse_c_like_op(line, "vec4 ", "", &bindings, OutputSyntax::Bare)?;
         ops.push(op);
     }
 
@@ -609,7 +628,12 @@ fn parse_hlsl(source: &str) -> Result<ShaderModuleIr, String> {
             continue;
         }
         if section == "in" || section == "out" {
-            parse_hlsl_struct_field(line, section == "in", &mut inputs, &mut outputs)?;
+            let dir = if section == "in" {
+                IoDirection::Input
+            } else {
+                IoDirection::Output
+            };
+            parse_hlsl_struct_field(line, dir, &mut inputs, &mut outputs)?;
             continue;
         }
         if line.starts_with("cbuffer ") {
@@ -625,7 +649,13 @@ fn parse_hlsl(source: &str) -> Result<ShaderModuleIr, String> {
                 continue;
             }
         }
-        ops.push(parse_c_like_op(line, "float4 ", "input.", &bindings, true)?);
+        ops.push(parse_c_like_op(
+            line,
+            "float4 ",
+            "input.",
+            &bindings,
+            OutputSyntax::HlslOutput,
+        )?);
     }
 
     Ok(ShaderModuleIr {
@@ -641,7 +671,7 @@ fn parse_hlsl(source: &str) -> Result<ShaderModuleIr, String> {
 
 fn parse_hlsl_struct_field(
     line: &str,
-    is_in: bool,
+    dir: IoDirection,
     inputs: &mut Vec<ShaderIoVar>,
     outputs: &mut Vec<ShaderIoVar>,
 ) -> Result<(), String> {
@@ -656,28 +686,31 @@ fn parse_hlsl_struct_field(
         .ok_or_else(|| format!("malformed HLSL float4 field: {line}"))?
         .to_owned();
     let sem = semantic.trim();
-    if is_in {
-        let loc = sem
-            .strip_prefix("TEXCOORD")
-            .ok_or_else(|| format!("expected TEXCOORD semantic in: {line}"))?
-            .parse::<u32>()
-            .map_err(|err| format!("invalid TEXCOORD index: {err}"))?;
-        inputs.push(ShaderIoVar {
-            location: loc,
-            name,
-            ty: vec4_f32_ty(),
-        });
-    } else {
-        let loc = sem
-            .strip_prefix("SV_Target")
-            .ok_or_else(|| format!("expected SV_Target semantic in: {line}"))?
-            .parse::<u32>()
-            .map_err(|err| format!("invalid SV_Target index: {err}"))?;
-        outputs.push(ShaderIoVar {
-            location: loc,
-            name,
-            ty: vec4_f32_ty(),
-        });
+    match dir {
+        IoDirection::Input => {
+            let loc = sem
+                .strip_prefix("TEXCOORD")
+                .ok_or_else(|| format!("expected TEXCOORD semantic in: {line}"))?
+                .parse::<u32>()
+                .map_err(|err| format!("invalid TEXCOORD index: {err}"))?;
+            inputs.push(ShaderIoVar {
+                location: loc,
+                name,
+                ty: vec4_f32_ty(),
+            });
+        }
+        IoDirection::Output => {
+            let loc = sem
+                .strip_prefix("SV_Target")
+                .ok_or_else(|| format!("expected SV_Target semantic in: {line}"))?
+                .parse::<u32>()
+                .map_err(|err| format!("invalid SV_Target index: {err}"))?;
+            outputs.push(ShaderIoVar {
+                location: loc,
+                name,
+                ty: vec4_f32_ty(),
+            });
+        }
     }
     Ok(())
 }
@@ -910,7 +943,12 @@ fn parse_msl(source: &str) -> Result<ShaderModuleIr, String> {
             continue;
         }
         if section == "in" || section == "out" {
-            parse_msl_struct_field(line, section == "in", &mut inputs, &mut outputs)?;
+            let dir = if section == "in" {
+                IoDirection::Input
+            } else {
+                IoDirection::Output
+            };
+            parse_msl_struct_field(line, dir, &mut inputs, &mut outputs)?;
             continue;
         }
         if let Some(after) = line.strip_prefix("fragment MslOut ") {
@@ -925,7 +963,7 @@ fn parse_msl(source: &str) -> Result<ShaderModuleIr, String> {
             "float4 ",
             "in_stage.",
             &bindings,
-            false,
+            OutputSyntax::MslOutStage,
         )?);
     }
 
@@ -942,7 +980,7 @@ fn parse_msl(source: &str) -> Result<ShaderModuleIr, String> {
 
 fn parse_msl_struct_field(
     line: &str,
-    is_in: bool,
+    dir: IoDirection,
     inputs: &mut Vec<ShaderIoVar>,
     outputs: &mut Vec<ShaderIoVar>,
 ) -> Result<(), String> {
@@ -953,7 +991,10 @@ fn parse_msl_struct_field(
     let (name, attr) = body
         .split_once("[[")
         .ok_or_else(|| format!("missing MSL attribute: {line}"))?;
-    let tag = if is_in { "attribute(" } else { "color(" };
+    let tag = match dir {
+        IoDirection::Input => "attribute(",
+        IoDirection::Output => "color(",
+    };
     let loc = attr
         .strip_prefix(tag)
         .and_then(|s| s.split(')').next())
@@ -966,10 +1007,9 @@ fn parse_msl_struct_field(
         name: name.trim().to_owned(),
         ty: vec4_f32_ty(),
     };
-    if is_in {
-        inputs.push(var);
-    } else {
-        outputs.push(var);
+    match dir {
+        IoDirection::Input => inputs.push(var),
+        IoDirection::Output => outputs.push(var),
     }
     Ok(())
 }
@@ -1038,7 +1078,7 @@ fn parse_spirv(source: &str) -> Result<ShaderModuleIr, String> {
         {
             continue;
         }
-        if let Some(ep) = parse_spirv_entry_or_meta(
+        match parse_spirv_entry_or_meta(
             line,
             &mut in_locs,
             &mut out_locs,
@@ -1048,12 +1088,14 @@ fn parse_spirv(source: &str) -> Result<ShaderModuleIr, String> {
             &mut outputs,
             &mut bindings,
         )? {
-            entry_point = Some(ep);
-            continue;
+            SpirvMetaAction::EntryPoint(ep) => {
+                entry_point = Some(ep);
+                continue;
+            }
+            SpirvMetaAction::Handled => continue,
+            SpirvMetaAction::NotMeta => {}
         }
-        if let Some(op) = parse_spirv_op(line)? {
-            ops.push(op);
-        }
+        ops.push(parse_spirv_op(line)?);
     }
 
     Ok(ShaderModuleIr {
@@ -1077,14 +1119,14 @@ fn parse_spirv_entry_or_meta(
     inputs: &mut Vec<ShaderIoVar>,
     outputs: &mut Vec<ShaderIoVar>,
     bindings: &mut Vec<ShaderBinding>,
-) -> Result<Option<String>, String> {
+) -> Result<SpirvMetaAction, String> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.first() == Some(&"OpEntryPoint") {
         let ep = parts
             .get(2)
             .and_then(|s| s.strip_prefix('%'))
             .ok_or_else(|| format!("malformed OpEntryPoint: {line}"))?;
-        return Ok(Some(ep.to_owned()));
+        return Ok(SpirvMetaAction::EntryPoint(ep.to_owned()));
     }
     if parts.first() == Some(&"OpDecorate") && parts.len() == 4 {
         let val = parts[3]
@@ -1103,81 +1145,102 @@ fn parse_spirv_entry_or_meta(
                 ubo_binds.insert(name.to_owned(), val);
             }
         }
-        return Ok(None);
+        return Ok(SpirvMetaAction::Handled);
     }
-    if parts.len() == 5 && parts[2] == "OpVariable" {
-        if parts[4] == "Input" {
-            let name = parts[0]
-                .strip_prefix("%in_")
-                .ok_or_else(|| format!("malformed SPIR-V input variable: {line}"))?;
-            let location = in_locs.get(name).copied().unwrap_or(0);
-            inputs.push(ShaderIoVar {
-                location,
-                name: name.to_owned(),
-                ty: vec4_f32_ty(),
-            });
-        } else if parts[4] == "Output" {
-            let name = parts[0]
-                .strip_prefix("%out_")
-                .ok_or_else(|| format!("malformed SPIR-V output variable: {line}"))?;
-            let location = out_locs.get(name).copied().unwrap_or(0);
-            outputs.push(ShaderIoVar {
-                location,
-                name: name.to_owned(),
-                ty: vec4_f32_ty(),
-            });
-        } else if parts[4] == "Uniform" {
-            let name = parts[0]
-                .strip_prefix("%ubo_")
-                .ok_or_else(|| format!("malformed SPIR-V uniform variable: {line}"))?;
-            bindings.push(ShaderBinding {
-                set: ubo_sets.get(name).copied().unwrap_or(0),
-                binding: ubo_binds.get(name).copied().unwrap_or(0),
-                name: name.to_owned(),
-                ty: vec4_f32_ty(),
-                read_only: true,
-            });
-        }
+    if parts.len() >= 3 && parts[1] == "=" && parts[2] == "OpFunction" {
+        return Ok(SpirvMetaAction::Handled);
     }
-    Ok(None)
+    if parts.len() == 5 && parts[1] == "=" && parts[2] == "OpVariable" {
+        parse_spirv_variable(
+            line, &parts, in_locs, out_locs, ubo_sets, ubo_binds, inputs, outputs, bindings,
+        )?;
+        return Ok(SpirvMetaAction::Handled);
+    }
+    Ok(SpirvMetaAction::NotMeta)
 }
 
-fn parse_spirv_op(line: &str) -> Result<Option<ShaderOp>, String> {
+#[allow(clippy::too_many_arguments)]
+fn parse_spirv_variable(
+    line: &str,
+    parts: &[&str],
+    in_locs: &BTreeMap<String, u32>,
+    out_locs: &BTreeMap<String, u32>,
+    ubo_sets: &BTreeMap<String, u32>,
+    ubo_binds: &BTreeMap<String, u32>,
+    inputs: &mut Vec<ShaderIoVar>,
+    outputs: &mut Vec<ShaderIoVar>,
+    bindings: &mut Vec<ShaderBinding>,
+) -> Result<(), String> {
+    if parts[4] == "Input" {
+        let name = parts[0]
+            .strip_prefix("%in_")
+            .ok_or_else(|| format!("malformed SPIR-V input variable: {line}"))?;
+        inputs.push(ShaderIoVar {
+            location: in_locs.get(name).copied().unwrap_or(0),
+            name: name.to_owned(),
+            ty: vec4_f32_ty(),
+        });
+    } else if parts[4] == "Output" {
+        let name = parts[0]
+            .strip_prefix("%out_")
+            .ok_or_else(|| format!("malformed SPIR-V output variable: {line}"))?;
+        outputs.push(ShaderIoVar {
+            location: out_locs.get(name).copied().unwrap_or(0),
+            name: name.to_owned(),
+            ty: vec4_f32_ty(),
+        });
+    } else if parts[4] == "Uniform" {
+        let name = parts[0]
+            .strip_prefix("%ubo_")
+            .ok_or_else(|| format!("malformed SPIR-V uniform variable: {line}"))?;
+        bindings.push(ShaderBinding {
+            set: ubo_sets.get(name).copied().unwrap_or(0),
+            binding: ubo_binds.get(name).copied().unwrap_or(0),
+            name: name.to_owned(),
+            ty: vec4_f32_ty(),
+            read_only: true,
+        });
+    } else {
+        return Err(format!(
+            "unsupported SPIR-V OpVariable storage class: {line}"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_spirv_op(line: &str) -> Result<ShaderOp, String> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.first() == Some(&"OpStore") && parts.len() == 3 {
         let out_name = parts[1]
             .strip_prefix("%out_")
             .ok_or_else(|| format!("malformed OpStore target: {line}"))?;
         let src = strip_pct(parts[2], line)?;
-        return Ok(Some(ShaderOp::StoreOutput {
+        return Ok(ShaderOp::StoreOutput {
             output_name: out_name.to_owned(),
             src,
-        }));
+        });
     }
     if parts.len() < 4 || parts[1] != "=" {
-        return Ok(None);
-    }
-    if parts[2] == "OpVariable" || parts[2] == "OpFunction" {
-        return Ok(None);
+        return Err(format!("unrecognized SPIR-V instruction: {line}"));
     }
     let dst = strip_pct(parts[0], line)?;
     match parts[2] {
         "OpLoad" if parts.len() == 5 => {
             if let Some(name) = parts[4].strip_prefix("%in_") {
-                Ok(Some(ShaderOp::LoadInput {
+                Ok(ShaderOp::LoadInput {
                     dst,
                     input_name: name.to_owned(),
-                }))
+                })
             } else if let Some(name) = parts[4].strip_prefix("%ubo_") {
-                Ok(Some(ShaderOp::LoadUniform {
+                Ok(ShaderOp::LoadUniform {
                     dst,
                     binding_name: name.to_owned(),
-                }))
+                })
             } else {
                 Err(format!("unsupported OpLoad source: {line}"))
             }
         }
-        "OpConstantComposite" if parts.len() == 8 => Ok(Some(ShaderOp::ConstVec4 {
+        "OpConstantComposite" if parts.len() == 8 => Ok(ShaderOp::ConstVec4 {
             dst,
             value: [
                 parse_f32(parts[4])?,
@@ -1185,31 +1248,29 @@ fn parse_spirv_op(line: &str) -> Result<Option<ShaderOp>, String> {
                 parse_f32(parts[6])?,
                 parse_f32(parts[7])?,
             ],
-        })),
-        "OpFAdd" if parts.len() == 6 => Ok(Some(ShaderOp::Add {
+        }),
+        "OpFAdd" if parts.len() == 6 => Ok(ShaderOp::Add {
             dst,
             lhs: strip_pct(parts[4], line)?,
             rhs: strip_pct(parts[5], line)?,
-        })),
-        "OpFMul" if parts.len() == 6 => Ok(Some(ShaderOp::Mul {
+        }),
+        "OpFMul" if parts.len() == 6 => Ok(ShaderOp::Mul {
             dst,
             lhs: strip_pct(parts[4], line)?,
             rhs: strip_pct(parts[5], line)?,
-        })),
+        }),
         "OpExtInst" if parts.get(5) == Some(&"FClamp") && parts.len() == 9 => {
-            Ok(Some(ShaderOp::Clamp01 {
+            Ok(ShaderOp::Clamp01 {
                 dst,
                 src: strip_pct(parts[6], line)?,
-            }))
+            })
         }
-        "OpExtInst" if parts.get(5) == Some(&"FMix") && parts.len() == 9 => {
-            Ok(Some(ShaderOp::Mix {
-                dst,
-                a: strip_pct(parts[6], line)?,
-                b: strip_pct(parts[7], line)?,
-                factor: parse_f32(parts[8])?,
-            }))
-        }
+        "OpExtInst" if parts.get(5) == Some(&"FMix") && parts.len() == 9 => Ok(ShaderOp::Mix {
+            dst,
+            a: strip_pct(parts[6], line)?,
+            b: strip_pct(parts[7], line)?,
+            factor: parse_f32(parts[8])?,
+        }),
         other => Err(format!("unsupported SPIR-V instruction '{other}': {line}")),
     }
 }
@@ -1219,7 +1280,7 @@ fn parse_c_like_op(
     decl_prefix: &str,
     in_prefix: &str,
     bindings: &[ShaderBinding],
-    hlsl_out: bool,
+    output_syntax: OutputSyntax,
 ) -> Result<ShaderOp, String> {
     let clean = strip_semi(line);
     if let Some(after_decl) = clean.strip_prefix(decl_prefix) {
@@ -1233,14 +1294,14 @@ fn parse_c_like_op(
         };
         return parse_expr_rhs(dst.trim(), expr.trim(), in_prefix, ctor, bindings);
     }
-    let out_lhs = if hlsl_out {
-        clean
+    let out_lhs = match output_syntax {
+        OutputSyntax::Bare => clean.as_str(),
+        OutputSyntax::HlslOutput => clean
             .strip_prefix("output.")
-            .ok_or_else(|| format!("expected output assignment: {line}"))?
-    } else if let Some(after) = clean.strip_prefix("out_stage.") {
-        after
-    } else {
-        clean.as_str()
+            .ok_or_else(|| format!("expected HLSL output. assignment: {line}"))?,
+        OutputSyntax::MslOutStage => clean
+            .strip_prefix("out_stage.")
+            .ok_or_else(|| format!("expected MSL out_stage. assignment: {line}"))?,
     };
     let (out_name, src) = out_lhs
         .split_once('=')
@@ -1258,62 +1319,81 @@ fn parse_expr_rhs(
     ctor_prefix: &str,
     bindings: &[ShaderBinding],
 ) -> Result<ShaderOp, String> {
-    if let Some(args) = expr
+    if let Some(op) = parse_vec4_ctor(dst, expr, ctor_prefix)? {
+        return Ok(op);
+    }
+    if let Some(op) = parse_binary_op(dst, expr) {
+        return Ok(op);
+    }
+    if let Some(op) = parse_builtin_call(dst, expr)? {
+        return Ok(op);
+    }
+    parse_var_load(dst, expr, in_prefix, bindings)
+}
+
+fn parse_vec4_ctor(dst: &str, expr: &str, ctor_prefix: &str) -> Result<Option<ShaderOp>, String> {
+    let Some(args) = expr
         .strip_prefix(ctor_prefix)
         .and_then(|s| s.strip_suffix(')'))
-    {
-        let vals: Vec<&str> = args.split(',').map(str::trim).collect();
-        if vals.len() != 4 {
-            return Err(format!("vec4/float4 constructor expects 4 args: {expr}"));
-        }
-        return Ok(ShaderOp::ConstVec4 {
+    else {
+        return Ok(None);
+    };
+    let vals: Vec<&str> = args.split(',').map(str::trim).collect();
+    if vals.len() != 4 {
+        return Err(format!("vec4/float4 constructor expects 4 args: {expr}"));
+    }
+    Ok(Some(ShaderOp::ConstVec4 {
+        dst: dst.to_owned(),
+        value: [
+            parse_f32(vals[0])?,
+            parse_f32(vals[1])?,
+            parse_f32(vals[2])?,
+            parse_f32(vals[3])?,
+        ],
+    }))
+}
+
+fn parse_binary_op(dst: &str, expr: &str) -> Option<ShaderOp> {
+    let inner = expr.strip_prefix('(')?.strip_suffix(')')?;
+    if let Some((lhs, rhs)) = inner.split_once('+') {
+        return Some(ShaderOp::Add {
             dst: dst.to_owned(),
-            value: [
-                parse_f32(vals[0])?,
-                parse_f32(vals[1])?,
-                parse_f32(vals[2])?,
-                parse_f32(vals[3])?,
-            ],
+            lhs: lhs.trim().to_owned(),
+            rhs: rhs.trim().to_owned(),
         });
     }
-    if let Some(inner) = expr.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        if let Some((lhs, rhs)) = inner.split_once('+') {
-            return Ok(ShaderOp::Add {
-                dst: dst.to_owned(),
-                lhs: lhs.trim().to_owned(),
-                rhs: rhs.trim().to_owned(),
-            });
-        }
-        if let Some((lhs, rhs)) = inner.split_once('*') {
-            return Ok(ShaderOp::Mul {
-                dst: dst.to_owned(),
-                lhs: lhs.trim().to_owned(),
-                rhs: rhs.trim().to_owned(),
-            });
-        }
+    if let Some((lhs, rhs)) = inner.split_once('*') {
+        return Some(ShaderOp::Mul {
+            dst: dst.to_owned(),
+            lhs: lhs.trim().to_owned(),
+            rhs: rhs.trim().to_owned(),
+        });
     }
+    None
+}
+
+fn parse_builtin_call(dst: &str, expr: &str) -> Result<Option<ShaderOp>, String> {
     if let Some(src) = expr
         .strip_prefix("saturate(")
         .and_then(|s| s.strip_suffix(')'))
     {
-        return Ok(ShaderOp::Clamp01 {
+        return Ok(Some(ShaderOp::Clamp01 {
             dst: dst.to_owned(),
             src: src.trim().to_owned(),
-        });
+        }));
     }
     if let Some(args) = expr
         .strip_prefix("clamp(")
         .and_then(|s| s.strip_suffix(')'))
     {
-        let src = args
-            .split(',')
-            .next()
-            .map(str::trim)
-            .ok_or_else(|| format!("malformed clamp: {expr}"))?;
-        return Ok(ShaderOp::Clamp01 {
+        let parts: Vec<&str> = args.split(',').map(str::trim).collect();
+        if parts.len() != 3 {
+            return Err(format!("clamp expects 3 args: {expr}"));
+        }
+        return Ok(Some(ShaderOp::Clamp01 {
             dst: dst.to_owned(),
-            src: src.to_owned(),
-        });
+            src: parts[0].to_owned(),
+        }));
     }
     if let Some(args) = expr
         .strip_prefix("mix(")
@@ -1324,13 +1404,22 @@ fn parse_expr_rhs(
         if parts.len() != 3 {
             return Err(format!("mix/lerp expects 3 args: {expr}"));
         }
-        return Ok(ShaderOp::Mix {
+        return Ok(Some(ShaderOp::Mix {
             dst: dst.to_owned(),
             a: parts[0].to_owned(),
             b: parts[1].to_owned(),
             factor: parse_f32(parts[2])?,
-        });
+        }));
     }
+    Ok(None)
+}
+
+fn parse_var_load(
+    dst: &str,
+    expr: &str,
+    in_prefix: &str,
+    bindings: &[ShaderBinding],
+) -> Result<ShaderOp, String> {
     let binding_names: HashSet<&str> = bindings.iter().map(|b| b.name.as_str()).collect();
     if !in_prefix.is_empty() {
         if let Some(in_name) = expr.strip_prefix(in_prefix) {
@@ -1345,6 +1434,11 @@ fn parse_expr_rhs(
             dst: dst.to_owned(),
             binding_name: expr.to_owned(),
         });
+    }
+    if !in_prefix.is_empty() {
+        return Err(format!(
+            "unrecognized expression '{expr}' (expected '{in_prefix}<input>' or uniform)"
+        ));
     }
     Ok(ShaderOp::LoadInput {
         dst: dst.to_owned(),
