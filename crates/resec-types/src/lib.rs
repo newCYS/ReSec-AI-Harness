@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod eval;
 pub mod goal;
 pub mod incident;
+pub mod isolation;
 pub mod kg;
 pub mod memory_release;
 pub mod platform;
