@@ -161,18 +161,27 @@ pub fn sigv4_headers(
     credentials: &AwsCredentials,
 ) -> (String, String, Option<String>) {
     let (amz_date, date_stamp) = now_utc_parts();
+    sigv4_headers_at(params, credentials, &amz_date, &date_stamp)
+}
+
+/// Deterministic `SigV4` canonical-request builder for unit testing and signing.
+pub(crate) fn sigv4_canonical_request(
+    params: &SigV4Params<'_>,
+    amz_date: &str,
+    session_token: Option<&str>,
+) -> (String, String) {
     let payload_hash = sha256_hex(params.body);
 
     let mut canonical_headers: Vec<(String, String)> = vec![
         ("content-type".to_string(), "application/json".to_string()),
         ("host".to_string(), params.host.to_string()),
-        ("x-amz-date".to_string(), amz_date.clone()),
+        ("x-amz-date".to_string(), amz_date.to_string()),
     ];
     for (name, value) in params.extra_signed_headers {
         canonical_headers.push((name.to_lowercase(), value.clone()));
     }
-    if let Some(token) = &credentials.session_token {
-        canonical_headers.push(("x-amz-security-token".to_string(), token.clone()));
+    if let Some(token) = session_token {
+        canonical_headers.push(("x-amz-security-token".to_string(), token.to_string()));
     }
     canonical_headers.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -189,10 +198,25 @@ pub fn sigv4_headers(
                 text
             });
 
+    let (canonical_uri, canonical_query) = params
+        .path_and_query
+        .split_once('?')
+        .unwrap_or((params.path_and_query, ""));
     let canonical_request = format!(
-        "{}\n{}\n{canonical_headers_text}\n{signed_headers}\n{payload_hash}",
-        params.method, params.path_and_query
+        "{}\n{canonical_uri}\n{canonical_query}\n{canonical_headers_text}\n{signed_headers}\n{payload_hash}",
+        params.method
     );
+    (canonical_request, signed_headers)
+}
+
+pub(crate) fn sigv4_headers_at(
+    params: &SigV4Params<'_>,
+    credentials: &AwsCredentials,
+    amz_date: &str,
+    date_stamp: &str,
+) -> (String, String, Option<String>) {
+    let (canonical_request, signed_headers) =
+        sigv4_canonical_request(params, amz_date, credentials.session_token.as_deref());
 
     let credential_scope = format!(
         "{}/{}/{}/aws4_request",
@@ -217,7 +241,11 @@ pub fn sigv4_headers(
         credentials.access_key_id, credential_scope, signed_headers, signature
     );
 
-    (amz_date, authorization, credentials.session_token.clone())
+    (
+        amz_date.to_string(),
+        authorization,
+        credentials.session_token.clone(),
+    )
 }
 
 pub fn get_configured_bedrock_region(region: Option<&str>) -> Option<String> {
@@ -330,4 +358,61 @@ fn env_region_or_profile() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sigv4_canonical_request_includes_empty_query_string_line_and_known_signature() {
+        let params = SigV4Params {
+            method: "POST",
+            path_and_query: "/model/anthropic.claude-3-5-sonnet-20241022-v2%3A0/converse-stream",
+            host: "bedrock-runtime.us-east-1.amazonaws.com",
+            region: "us-east-1",
+            service: "bedrock",
+            body: br#"{"messages":[]}"#,
+            extra_signed_headers: &[],
+        };
+        let (canonical, signed_headers) =
+            sigv4_canonical_request(&params, "20260101T000000Z", None);
+        assert_eq!(signed_headers, "content-type;host;x-amz-date");
+        let lines: Vec<&str> = canonical.lines().collect();
+        // Method, CanonicalURI, CanonicalQueryString (""), 3 header lines, trailing blank line from writeln, SignedHeaders, HashedPayload = 9 lines
+        assert_eq!(lines[0], "POST");
+        assert_eq!(
+            lines[1],
+            "/model/anthropic.claude-3-5-sonnet-20241022-v2%3A0/converse-stream"
+        );
+        assert_eq!(lines[2], "", "CanonicalQueryString line must be present");
+        assert_eq!(lines[3], "content-type:application/json");
+        assert_eq!(lines[4], "host:bedrock-runtime.us-east-1.amazonaws.com");
+        assert_eq!(lines[5], "x-amz-date:20260101T000000Z");
+        assert_eq!(lines[6], "");
+        assert_eq!(lines[7], "content-type;host;x-amz-date");
+
+        let creds = AwsCredentials {
+            access_key_id: "AKIAEXAMPLE".to_string(),
+            secret_access_key: "secret-example".to_string(),
+            session_token: None,
+        };
+        let (date, auth, _) = sigv4_headers_at(&params, &creds, "20260101T000000Z", "20260101");
+        assert_eq!(date, "20260101T000000Z");
+
+        // Independent HMAC-SHA256 verification.
+        let sts = format!(
+            "AWS4-HMAC-SHA256\n20260101T000000Z\n20260101/us-east-1/bedrock/aws4_request\n{}",
+            sha256_hex(canonical.as_bytes())
+        );
+        let k_date = hmac_sha256(b"AWS4secret-example", b"20260101");
+        let k_reg = hmac_sha256(&k_date, b"us-east-1");
+        let k_svc = hmac_sha256(&k_reg, b"bedrock");
+        let k_sig = hmac_sha256(&k_svc, b"aws4_request");
+        let expected_sig = hex::encode(hmac_sha256(&k_sig, sts.as_bytes()));
+        assert!(
+            auth.ends_with(&format!("Signature={expected_sig}")),
+            "auth header: {auth}"
+        );
+    }
 }

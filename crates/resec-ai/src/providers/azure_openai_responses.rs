@@ -106,8 +106,8 @@ fn normalize_azure_base_url(base_url: &str) -> Result<String, String> {
         host.ends_with(".openai.azure.com") || host.ends_with(".cognitiveservices.azure.com");
     let normalized_path = url.path().trim_end_matches('/');
 
-    // Ensure Azure hosts have /openai/v1 as base path so the deployment URL resolves as
-    // <base>/deployments/<name>/responses?api-version=<v>.
+    // Ensure Azure hosts have /openai/v1 as base path so the resource-scoped Responses URL
+    // resolves as <base>/responses.
     if is_azure_host && (normalized_path.is_empty() || normalized_path == "/openai") {
         let mut normalized = url.clone();
         normalized.set_path("/openai/v1");
@@ -300,6 +300,22 @@ pub fn stream_azure_openai_responses(
     reader
 }
 
+/// Build the Azure `OpenAI` Responses endpoint URL.
+///
+/// The Azure v1 Responses API is resource-scoped (`<base>/responses`), with the deployment or
+/// model name carried in the JSON `model` field rather than in `/deployments/{name}` path
+/// segments. The default `v1` route omits `?api-version=v1`; preview versions retain the query
+/// parameter.
+pub(crate) fn build_azure_responses_url(base_url: &str, api_version: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    let version = api_version.trim();
+    if version.is_empty() || version == DEFAULT_AZURE_API_VERSION {
+        format!("{base}/responses")
+    } else {
+        format!("{base}/responses?api-version={version}")
+    }
+}
+
 // Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 async fn run_stream(
@@ -328,10 +344,7 @@ async fn run_stream(
         }
     }
 
-    let url = format!(
-        "{}/deployments/{deployment_name}/responses?api-version={api_version}",
-        base_url.trim_end_matches('/')
-    );
+    let url = build_azure_responses_url(&base_url, &api_version);
     let mut headers: Vec<(String, String)> = Vec::new();
     for (name, value) in model.headers.iter().flatten() {
         headers.push((name.clone(), value.clone()));
@@ -342,7 +355,13 @@ async fn run_stream(
             headers.push((name.clone(), value.clone()));
         }
     }
-    headers.push(("api-key".into(), api_key));
+    if !api_key.is_empty()
+        && !headers.iter().any(|(name, _)| {
+            name.eq_ignore_ascii_case("api-key") || name.eq_ignore_ascii_case("authorization")
+        })
+    {
+        headers.push(("api-key".into(), api_key));
+    }
 
     let mut response: HttpResponse = send(RequestOptions {
         method: reqwest::Method::POST,
@@ -577,5 +596,19 @@ mod tests {
         let params = build_params(&model, &Context::default(), &options, "deploy");
         assert_eq!(params.get("store"), Some(&json!(false)));
         assert_eq!(params.get("prompt_cache_key"), None);
+    }
+
+    #[test]
+    fn builds_resource_scoped_azure_responses_urls_without_deployments_segment() {
+        let base = normalize_azure_base_url("https://my-res.openai.azure.com").unwrap();
+        assert_eq!(base, "https://my-res.openai.azure.com/openai/v1");
+        assert_eq!(
+            build_azure_responses_url(&base, "v1"),
+            "https://my-res.openai.azure.com/openai/v1/responses"
+        );
+        assert_eq!(
+            build_azure_responses_url(&base, "2025-04-01-preview"),
+            "https://my-res.openai.azure.com/openai/v1/responses?api-version=2025-04-01-preview"
+        );
     }
 }

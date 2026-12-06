@@ -122,6 +122,17 @@ impl IndexedBlocks {
     }
 }
 
+/// Build the Anthropic `/v1/messages` endpoint URL without duplicating `/v1` when `base_url`
+/// already ends with `/v1`.
+pub(crate) fn build_anthropic_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/v1") {
+        format!("{trimmed}/messages")
+    } else {
+        format!("{trimmed}/v1/messages")
+    }
+}
+
 pub fn stream_anthropic(
     model: &Model,
     context: &Context,
@@ -231,7 +242,9 @@ async fn run_stream(
         }
     }
 
-    let url = format!("{}/v1/messages", model.base_url.trim_end_matches('/'));
+    let base_url = crate::providers::cloudflare::resolve_cloudflare_base_url(&model.base_url)
+        .map_err(ProviderError::Message)?;
+    let url = build_anthropic_url(&base_url);
     let mut response: HttpResponse = send(RequestOptions {
         method: reqwest::Method::POST,
         url,
@@ -746,4 +759,21 @@ where
     };
     on_event(event).map_err(ProviderError::Message)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::build_anthropic_url;
+
+    #[test]
+    fn avoids_duplicating_v1_in_messages_url() {
+        assert_eq!(
+            build_anthropic_url("https://api.anthropic.com"),
+            "https://api.anthropic.com/v1/messages"
+        );
+        assert_eq!(
+            build_anthropic_url("https://api.kimi.com/coding/v1/"),
+            "https://api.kimi.com/coding/v1/messages"
+        );
+    }
 }

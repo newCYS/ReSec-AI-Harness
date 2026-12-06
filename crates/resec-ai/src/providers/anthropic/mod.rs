@@ -312,6 +312,50 @@ pub(crate) fn headers_to_pairs(headers: &Map<String, Value>) -> Vec<(String, Str
         .collect()
 }
 
+/// Inject `anthropic-version` and the provider-appropriate authentication header (`x-api-key`
+/// vs `Authorization: Bearer`) without overwriting caller-supplied overrides.
+fn apply_anthropic_auth_headers(
+    provider: &str,
+    api_key: &str,
+    is_oauth: bool,
+    pairs: &mut Vec<(String, String)>,
+) {
+    if !pairs
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("anthropic-version"))
+    {
+        pairs.insert(0, ("anthropic-version".into(), "2023-06-01".into()));
+    }
+    if api_key.is_empty() || provider == "cloudflare-ai-gateway" {
+        return;
+    }
+    let uses_bearer = is_oauth
+        || matches!(
+            provider,
+            "github-copilot"
+                | "minimax"
+                | "minimax-cn"
+                | "fireworks"
+                | "xiaomi"
+                | "xiaomi-token-plan-cn"
+                | "xiaomi-token-plan-ams"
+                | "xiaomi-token-plan-sgp"
+        );
+    if uses_bearer {
+        if !pairs
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+        {
+            pairs.push(("Authorization".into(), format!("Bearer {api_key}")));
+        }
+    } else if !pairs
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("x-api-key"))
+    {
+        pairs.push(("x-api-key".into(), api_key.to_string()));
+    }
+}
+
 /// Build the request headers for the messages endpoint, mirroring the SDK client configurations
 /// (OAuth/Claude Code mode, cloudflare gateway, github-copilot, plain API key).
 pub(crate) fn build_request_headers(
@@ -358,10 +402,12 @@ pub(crate) fn build_request_headers(
                 "anthropic-dangerous-direct-browser-access".into(),
                 json!("true"),
             );
-            headers.insert(
-                "cf-aig-authorization".into(),
-                json!(format!("Bearer {api_key}")),
-            );
+            if !api_key.is_empty() {
+                headers.insert(
+                    "cf-aig-authorization".into(),
+                    json!(format!("Bearer {api_key}")),
+                );
+            }
             headers.insert("x-api-key".into(), Value::Null);
             headers.insert("Authorization".into(), Value::Null);
             if let Some(beta) = &beta_header {
@@ -419,13 +465,7 @@ pub(crate) fn build_request_headers(
 
     let mut pairs = headers_to_pairs(&default_headers);
     crate::providers::opencode_headers::apply_opencode_headers(model, session_id, &mut pairs);
-    // The Anthropic SDK always sends the API version; mirror it.
-    pairs.insert(0, ("anthropic-version".into(), "2023-06-01".into()));
-    if model.provider == "cloudflare-ai-gateway" || model.provider == "github-copilot" || is_oauth {
-        pairs.push(("Authorization".into(), format!("Bearer {api_key}")));
-    } else {
-        pairs.push(("x-api-key".into(), api_key.to_string()));
-    }
+    apply_anthropic_auth_headers(&model.provider, api_key, is_oauth, &mut pairs);
     (pairs, is_oauth)
 }
 
@@ -641,5 +681,67 @@ mod subscription_identity_tests {
                 .any(|(k, v)| k.eq_ignore_ascii_case("x-opencode-session") && v == "ant-sess-9"),
             "missing x-opencode-session in {headers:?}"
         );
+    }
+
+    #[test]
+    fn anthropic_compat_providers_send_documented_auth_headers() {
+        let has_header = |headers: &[(String, String)], name: &str, expected: &str| {
+            headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case(name) && v == expected)
+        };
+        let has_name = |headers: &[(String, String)], name: &str| {
+            headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+        };
+
+        // Cloudflare AI Gateway: cf-aig-authorization only (no forced Authorization or x-api-key in BYOK mode).
+        let mut cf = test_model();
+        cf.provider = "cloudflare-ai-gateway".into();
+        let (headers, _) = build_request_headers(&cf, "cf-tok", false, false, None, None);
+        assert!(has_header(
+            &headers,
+            "cf-aig-authorization",
+            "Bearer cf-tok"
+        ));
+        assert!(!has_name(&headers, "authorization"));
+        assert!(!has_name(&headers, "x-api-key"));
+
+        // Bearer-based Anthropic-compatible providers: minimax, minimax-cn, fireworks, xiaomi*.
+        for prov in [
+            "minimax",
+            "minimax-cn",
+            "fireworks",
+            "xiaomi",
+            "xiaomi-token-plan-cn",
+            "xiaomi-token-plan-ams",
+            "xiaomi-token-plan-sgp",
+        ] {
+            let mut m = test_model();
+            m.provider = prov.into();
+            let (headers, _) = build_request_headers(&m, "prov-key", false, false, None, None);
+            assert!(
+                has_header(&headers, "authorization", "Bearer prov-key"),
+                "{prov}: expected Authorization: Bearer in {headers:?}"
+            );
+            assert!(
+                !has_name(&headers, "x-api-key"),
+                "{prov}: should not force x-api-key in {headers:?}"
+            );
+        }
+
+        // x-api-key Anthropic-compatible providers: anthropic, kimi-coding, vercel-ai-gateway, opencode.
+        for prov in ["anthropic", "kimi-coding", "vercel-ai-gateway", "opencode"] {
+            let mut m = test_model();
+            m.provider = prov.into();
+            let (headers, _) = build_request_headers(&m, "xkey", false, false, None, None);
+            assert!(
+                has_header(&headers, "x-api-key", "xkey"),
+                "{prov}: expected x-api-key in {headers:?}"
+            );
+            assert!(
+                !has_name(&headers, "authorization"),
+                "{prov}: should not send Authorization in {headers:?}"
+            );
+        }
     }
 }

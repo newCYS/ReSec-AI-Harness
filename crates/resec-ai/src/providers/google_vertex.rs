@@ -245,37 +245,61 @@ fn base_url_includes_api_version(base_url: &str) -> bool {
     })
 }
 
+/// Whether a base URL is a default Vertex AI Google API host template or bare host (with empty
+/// path) rather than a custom proxy URL.
+fn is_default_vertex_base_url(raw: &str) -> bool {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return true;
+    }
+    let normalized = trimmed.replace("{location}", "us-central1");
+    url::Url::parse(&normalized).is_ok_and(|url| {
+        let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+        let empty_path = url.path().is_empty() || url.path() == "/";
+        empty_path
+            && (host == "aiplatform.googleapis.com" || host.ends_with("-aiplatform.googleapis.com"))
+    })
+}
+
 /// Build the full Vertex AI `streamGenerateContent` endpoint URL.
 pub fn build_vertex_url(model: &Model, options: &GoogleVertexOptions) -> Result<String, String> {
-    let custom_base = resolve_custom_base_url(&model.base_url, options);
-    if let Some(base) = custom_base {
-        if base_url_includes_api_version(&base) {
-            Ok(format!(
-                "{}/models/{}:streamGenerateContent?alt=sse",
-                base.trim_end_matches('/'),
-                model.id
-            ))
-        } else {
-            Ok(format!(
+    if !is_default_vertex_base_url(&model.base_url) {
+        if let Some(base) = resolve_custom_base_url(&model.base_url, options) {
+            if base_url_includes_api_version(&base) {
+                return Ok(format!(
+                    "{}/models/{}:streamGenerateContent?alt=sse",
+                    base.trim_end_matches('/'),
+                    model.id
+                ));
+            }
+            return Ok(format!(
                 "{}/{VERTEX_API_VERSION}/models/{}:streamGenerateContent?alt=sse",
                 base.trim_end_matches('/'),
                 model.id
-            ))
+            ));
         }
+    }
+
+    // Vertex AI Express Mode: API key without a GCP project uses the global Express endpoint.
+    if resolve_api_key(options).is_some() && resolve_project(options).is_err() {
+        return Ok(format!(
+            "https://aiplatform.googleapis.com/{VERTEX_API_VERSION}/publishers/google/models/{}:streamGenerateContent?alt=sse",
+            model.id
+        ));
+    }
+
+    let project = resolve_project(options)?;
+    let location = resolve_location(options);
+    if location.eq_ignore_ascii_case("global") {
+        Ok(format!(
+            "https://aiplatform.googleapis.com/{VERTEX_API_VERSION}/projects/{project}/locations/global/publishers/google/models/{}:streamGenerateContent?alt=sse",
+            model.id
+        ))
     } else {
-        let project = resolve_project(options)?;
-        let location = resolve_location(options);
-        if location.eq_ignore_ascii_case("global") {
-            Ok(format!(
-                "https://aiplatform.googleapis.com/{VERTEX_API_VERSION}/projects/{project}/locations/global/publishers/google/models/{}:streamGenerateContent?alt=sse",
-                model.id
-            ))
-        } else {
-            Ok(format!(
-                "https://{location}-aiplatform.googleapis.com/{VERTEX_API_VERSION}/projects/{project}/locations/{location}/publishers/google/models/{}:streamGenerateContent?alt=sse",
-                model.id
-            ))
-        }
+        Ok(format!(
+            "https://{location}-aiplatform.googleapis.com/{VERTEX_API_VERSION}/projects/{project}/locations/{location}/publishers/google/models/{}:streamGenerateContent?alt=sse",
+            model.id
+        ))
     }
 }
 
@@ -570,7 +594,7 @@ fn build_params(model: &Model, context: &Context, options: &GoogleVertexOptions)
     if let Some(system_prompt) = &context.system_prompt {
         body.insert(
             "systemInstruction".into(),
-            json!(sanitize_surrogates(system_prompt)),
+            json!({ "parts": [{ "text": sanitize_surrogates(system_prompt) }] }),
         );
     }
     if let Some(tools) = &context.tools {
@@ -680,7 +704,6 @@ async fn run_stream(
             ProviderError::from_http_status_body(response.status, &body, response.headers.clone());
         if let ProviderError::Http(http) = &mut error {
             http.sdk_name = Some("ApiError".to_string());
-            http.body = None;
             http.request_id = None;
         }
         return Err(error);
@@ -980,6 +1003,37 @@ mod tests {
             url_templated,
             "https://europe-west1-custom.vertex.net/v1/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
         );
+
+        // 6. Bundled template https://{location}-aiplatform.googleapis.com expands full Vertex path
+        let mut model_bundled = model_custom;
+        model_bundled.base_url = "https://{location}-aiplatform.googleapis.com".to_string();
+        assert_eq!(
+            build_vertex_url(&model_bundled, &opts_regional).unwrap(),
+            "https://europe-west1-aiplatform.googleapis.com/v1/projects/my-vertex-proj/locations/europe-west1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_vertex_url(&model_bundled, &opts_global).unwrap(),
+            "https://aiplatform.googleapis.com/v1/projects/my-vertex-proj/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+
+        // 7. Express Mode: API key without a project uses aiplatform.googleapis.com/v1/publishers/...
+        let env_proj = std::env::var("GOOGLE_CLOUD_PROJECT").ok();
+        if env_proj.is_none()
+            && std::env::var("GCLOUD_PROJECT").is_err()
+            && std::env::var("GOOGLE_VERTEX_PROJECT").is_err()
+        {
+            let opts_express = GoogleVertexOptions {
+                base: StreamOptions {
+                    api_key: Some("AQ.express-test-key".to_string()),
+                    ..StreamOptions::default()
+                },
+                ..GoogleVertexOptions::default()
+            };
+            assert_eq!(
+                build_vertex_url(&model_bundled, &opts_express).unwrap(),
+                "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            );
+        }
     }
 
     #[test]
@@ -1104,11 +1158,10 @@ mod tests {
 
         let params = build_params(&model, &context, &options);
 
-        // System prompt surrogate sanitized
-        assert!(params.get("systemInstruction").is_some());
+        // System prompt uses Gemini Content object shape
         assert_eq!(
             params["systemInstruction"],
-            json!("You are a helpful assistant.")
+            json!({ "parts": [{ "text": "You are a helpful assistant." }] })
         );
 
         // Labels attached

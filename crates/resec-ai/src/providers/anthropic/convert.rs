@@ -161,20 +161,20 @@ pub fn convert_messages(
                                 }));
                                 continue;
                             }
-                            if thinking.thinking.trim().is_empty() {
-                                continue;
-                            }
                             let signature = thinking.thinking_signature.as_deref().unwrap_or("");
-                            if signature.trim().is_empty() {
-                                blocks.push(json!({
-                                    "type": "text",
-                                    "text": sanitize_surrogates(&thinking.thinking),
-                                }));
-                            } else {
+                            if !signature.trim().is_empty() {
+                                // Preserve `display: "omitted"` thinking blocks (empty visible text
+                                // + cryptographic signature) so multi-turn Anthropic requests pass
+                                // signature validation instead of dropping them.
                                 blocks.push(json!({
                                     "type": "thinking",
                                     "thinking": sanitize_surrogates(&thinking.thinking),
                                     "signature": signature,
+                                }));
+                            } else if !thinking.thinking.trim().is_empty() {
+                                blocks.push(json!({
+                                    "type": "text",
+                                    "text": sanitize_surrogates(&thinking.thinking),
                                 }));
                             }
                         }
@@ -315,5 +315,72 @@ pub(crate) fn map_stop_reason(reason: &str) -> Result<StopReason, String> {
         "tool_use" => Ok(StopReason::ToolUse),
         "refusal" | "sensitive" => Ok(StopReason::Error),
         other => Err(format!("Unhandled stop reason: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{
+        zero_model_cost, AssistantMessage, ModelInput, TextContent, ThinkingContent, Usage,
+    };
+
+    #[test]
+    fn preserves_omitted_display_thinking_block_when_signature_is_present() {
+        let model = Model {
+            id: "claude-opus-5-5".into(),
+            name: "Claude Opus 5.5".into(),
+            api: "anthropic-messages".into(),
+            provider: "anthropic".into(),
+            base_url: "https://api.anthropic.com".into(),
+            reasoning: true,
+            thinking_level_map: None,
+            input: vec![ModelInput::Text],
+            cost: zero_model_cost(),
+            context_window: 200_000,
+            max_tokens: 32_000,
+            max_tokens_explicit: false,
+            featured: None,
+            headers: None,
+            compat: None,
+        };
+        let context = Context {
+            system_prompt: None,
+            messages: vec![Message::Assistant(AssistantMessage {
+                content: vec![
+                    AssistantContent::Thinking(ThinkingContent {
+                        thinking: String::new(),
+                        thinking_signature: Some("sig-omitted-1".into()),
+                        redacted: None,
+                        rest: Map::default(),
+                    }),
+                    AssistantContent::Text(TextContent {
+                        text: "Done.".into(),
+                        text_signature: None,
+                        rest: Map::default(),
+                    }),
+                ],
+                api: model.api.clone(),
+                provider: model.provider.clone(),
+                model: model.id.clone(),
+                response_model: None,
+                response_id: None,
+                diagnostics: None,
+                usage: Usage::default(),
+                stop_reason: StopReason::Stop,
+                stop_reason_raw: None,
+                error_message: None,
+                timestamp: 1,
+                rest: Map::default(),
+            })],
+            tools: None,
+        };
+        let msgs = convert_messages(&context, &model, false, None);
+        assert_eq!(msgs.len(), 1);
+        let blocks = msgs[0]["content"].as_array().unwrap();
+        assert_eq!(
+            blocks[0],
+            json!({ "type": "thinking", "thinking": "", "signature": "sig-omitted-1" })
+        );
     }
 }

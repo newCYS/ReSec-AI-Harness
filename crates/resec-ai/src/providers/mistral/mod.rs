@@ -123,7 +123,13 @@ pub(crate) fn build_request_headers(
             headers.push(("x-affinity".into(), session_id.clone()));
         }
     }
-    headers.push(("authorization".into(), format!("Bearer {api_key}")));
+    if !api_key.is_empty()
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
+        headers.push(("authorization".into(), format!("Bearer {api_key}")));
+    }
     headers
 }
 

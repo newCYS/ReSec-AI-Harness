@@ -562,3 +562,81 @@ async fn test_mistral_scripted_wire() {
     assert_eq!(body_json["model"], "mistral-large-latest");
     assert_eq!(body_json["stream"], true);
 }
+
+// ---------------------------------------------------------------------------
+// 5. Google Generative AI (Gemini REST API) Scripted Wire Test
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_google_gemini_scripted_wire() {
+    let sse_chunks = [
+        "data: {\"responseId\":\"gem-1\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Gemini \"},{\"text\":\"ready.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":4,\"totalTokenCount\":13}}\n\n",
+    ]
+    .concat();
+
+    let (addr, request_rx) = serve_scripted_sse(sse_chunks).await;
+
+    let model = Model {
+        id: "gemini-2.5-flash".into(),
+        name: "Gemini 2.5 Flash".into(),
+        api: "google-generative-ai".into(),
+        provider: "google".into(),
+        base_url: format!("http://{addr}/v1beta"),
+        reasoning: true,
+        thinking_level_map: None,
+        input: vec![ModelInput::Text],
+        cost: zero_model_cost(),
+        context_window: 1_048_576,
+        max_tokens: 65_536,
+        max_tokens_explicit: false,
+        featured: None,
+        headers: None,
+        compat: None,
+    };
+
+    let options = StreamOptions {
+        api_key: Some("test-gemini-api-key".into()),
+        ..Default::default()
+    };
+    let context = make_user_context("Hi");
+
+    let mut stream_reader = stream(&model, &context, Some(options)).unwrap();
+    let mut text_acc = String::new();
+
+    while let Some(event) = stream_reader.next_event().await {
+        match event {
+            AssistantMessageEvent::TextDelta { delta, .. } => text_acc.push_str(&delta),
+            AssistantMessageEvent::Done { message, .. } => {
+                assert_eq!(message.stop_reason, StopReason::Stop);
+                assert_eq!(message.usage.input, 9);
+                assert_eq!(message.usage.output, 4);
+                break;
+            }
+            AssistantMessageEvent::Error { error, .. } => {
+                panic!("Unexpected error event: {:?}", error.error_message);
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(text_acc, "Gemini ready.");
+
+    let (head, body) = request_rx.await.unwrap();
+    assert!(
+        head.contains(
+            "POST /v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse HTTP/1.1"
+        ),
+        "unexpected request head: {head}"
+    );
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("x-goog-api-key: test-gemini-api-key"),
+        "missing x-goog-api-key: {head}"
+    );
+
+    let body_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        body_json["systemInstruction"],
+        serde_json::json!({ "parts": [{ "text": "You are a helpful test assistant." }] })
+    );
+}

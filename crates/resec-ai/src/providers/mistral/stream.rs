@@ -33,6 +33,18 @@ use crate::utils_inner::stream_failure::{
     record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
 
+/// Build the Mistral `/v1/chat/completions` URL without duplicating `/v1`.
+pub(crate) fn build_mistral_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        "https://api.mistral.ai/v1/chat/completions".to_string()
+    } else if trimmed.ends_with("/v1") {
+        format!("{trimmed}/chat/completions")
+    } else {
+        format!("{trimmed}/v1/chat/completions")
+    }
+}
+
 const MAX_MISTRAL_ERROR_BODY_CHARS: usize = 4000;
 
 pub fn stream_mistral(
@@ -264,13 +276,8 @@ async fn run_stream(
     }
 
     // The mistralai SDK defaults to https://api.mistral.ai and posts to /v1/chat/completions; a
-    // model baseUrl replaces the server URL only.
-    let base_url = if model.base_url.is_empty() {
-        "https://api.mistral.ai".to_string()
-    } else {
-        model.base_url.trim_end_matches('/').to_string()
-    };
-    let url = format!("{base_url}/v1/chat/completions");
+    // model baseUrl replaces the server URL only (without duplicating /v1 if already present).
+    let url = build_mistral_url(&model.base_url);
 
     let mut headers = build_request_headers(model, &options, &api_key);
     headers.push(("content-type".into(), "application/json".into()));
@@ -899,5 +906,21 @@ mod tests {
             &writer,
         );
         assert_eq!(output.usage.total_tokens, 15);
+    }
+
+    #[test]
+    fn builds_mistral_url_without_duplicating_v1() {
+        assert_eq!(
+            build_mistral_url(""),
+            "https://api.mistral.ai/v1/chat/completions"
+        );
+        assert_eq!(
+            build_mistral_url("https://api.mistral.ai"),
+            "https://api.mistral.ai/v1/chat/completions"
+        );
+        assert_eq!(
+            build_mistral_url("https://api.mistral.ai/v1/"),
+            "https://api.mistral.ai/v1/chat/completions"
+        );
     }
 }

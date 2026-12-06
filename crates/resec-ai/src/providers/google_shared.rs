@@ -377,9 +377,11 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
                             .push(function_response_part);
                         // For Gemini < 3, images go in a separate user turn.
                         if has_images && !model_supports_multimodal_function_response {
+                            let mut image_parts = vec![json!({"text": "Tool result image:"})];
+                            image_parts.extend(image_content);
                             contents.push(json!({
                                 "role": "user",
-                                "parts": [{"text": "Tool result image:"}],
+                                "parts": image_parts,
                             }));
                         }
                         continue;
@@ -392,9 +394,11 @@ pub fn convert_messages(model: &Model, context: &Context) -> Vec<Value> {
 
                 // For Gemini < 3, add images in a separate user message.
                 if has_images && !model_supports_multimodal_function_response {
+                    let mut image_parts = vec![json!({"text": "Tool result image:"})];
+                    image_parts.extend(image_content);
                     contents.push(json!({
                         "role": "user",
-                        "parts": [{"text": "Tool result image:"}],
+                        "parts": image_parts,
                     }));
                 }
             }

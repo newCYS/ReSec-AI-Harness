@@ -187,7 +187,21 @@ fn build_headers(
         options.base.session_id.as_deref().or(cache_session_id),
         &mut headers,
     );
-    headers.push(("Authorization".into(), format!("Bearer {api_key}")));
+    if model.provider == "cloudflare-ai-gateway" {
+        if !api_key.is_empty()
+            && !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("cf-aig-authorization"))
+        {
+            headers.push(("cf-aig-authorization".into(), format!("Bearer {api_key}")));
+        }
+    } else if !api_key.is_empty()
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
+        headers.push(("Authorization".into(), format!("Bearer {api_key}")));
+    }
     headers
 }
 
@@ -307,7 +321,9 @@ async fn run_stream(
         }
     }
 
-    let url = format!("{}/responses", model.base_url.trim_end_matches('/'));
+    let base_url = crate::providers::cloudflare::resolve_cloudflare_base_url(&model.base_url)
+        .map_err(ProviderError::Message)?;
+    let url = format!("{}/responses", base_url.trim_end_matches('/'));
     let headers = build_headers(model, &api_key, &options, cache_session_id.as_deref());
     let mut response: HttpResponse = send(RequestOptions {
         method: reqwest::Method::POST,
@@ -586,5 +602,29 @@ mod tests {
                 .any(|(k, v)| k.eq_ignore_ascii_case("x-opencode-session") && v == "resp-sess-1"),
             "missing x-opencode-session in {headers:?}"
         );
+    }
+
+    #[test]
+    fn cloudflare_ai_gateway_responses_uses_cf_aig_authorization() {
+        let model = serde_json::from_value::<Model>(json!({
+            "id": "gpt-5", "name": "GPT-5", "api": "openai-responses",
+            "provider": "cloudflare-ai-gateway",
+            "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
+            "reasoning": true, "input": ["text"],
+            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+            "contextWindow": 128_000, "maxTokens": 16_384
+        }))
+        .unwrap();
+        let options = OpenAIResponsesOptions::from_base(StreamOptions::default());
+        let headers = build_headers(&model, "cf-token", &options, None);
+        assert!(
+            headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("cf-aig-authorization")
+                    && v == "Bearer cf-token")
+        );
+        assert!(!headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
     }
 }

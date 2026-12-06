@@ -454,10 +454,9 @@ async fn run_stream(
 
     let mut command_input = Map::new();
     command_input.insert("modelId".into(), json!(model.id));
-    command_input.insert(
-        "messages".into(),
-        json!(convert_messages(context, model, cache_retention)),
-    );
+    let messages =
+        convert_messages(context, model, cache_retention).map_err(ProviderError::Message)?;
+    command_input.insert("messages".into(), json!(messages));
     if let Some(system) =
         build_system_prompt_blocks(context.system_prompt.as_deref(), model, cache_retention)
     {

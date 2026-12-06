@@ -581,7 +581,9 @@ async fn run_stream(
         }
     }
 
-    let url = format!("{}/chat/completions", model.base_url.trim_end_matches('/'));
+    let base_url = crate::providers::cloudflare::resolve_cloudflare_base_url(&model.base_url)
+        .map_err(ProviderError::Message)?;
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let headers = build_headers(
         model,
         &api_key,

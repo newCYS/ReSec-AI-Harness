@@ -174,7 +174,7 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
     if let Some(system_prompt) = &context.system_prompt {
         body.insert(
             "systemInstruction".into(),
-            json!(sanitize_surrogates(system_prompt)),
+            json!({ "parts": [{ "text": sanitize_surrogates(system_prompt) }] }),
         );
     }
     if let Some(tools) = &context.tools {
@@ -202,6 +202,42 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
     }
 
     Value::Object(body)
+}
+
+/// Check if a base URL already includes a Google Gemini API version segment (`v1`, `v1beta`,
+/// `v1alpha`, etc.).
+fn base_url_has_api_version(base_url: &str) -> bool {
+    let path = url::Url::parse(base_url)
+        .map_or_else(|_| base_url.to_string(), |url| url.path().to_string());
+    path.split('/').any(|part| {
+        let Some(rest) = part.strip_prefix('v') else {
+            return false;
+        };
+        rest.starts_with(|c: char| c.is_ascii_digit())
+            && rest.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
+/// Build the Gemini `streamGenerateContent` SSE URL for `model`.
+pub(crate) fn build_google_url(model: &Model) -> String {
+    let trimmed = model.base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
+            model.id
+        );
+    }
+    if base_url_has_api_version(trimmed) {
+        format!(
+            "{}/models/{}:streamGenerateContent?alt=sse",
+            trimmed, model.id
+        )
+    } else {
+        format!(
+            "{}/v1beta/models/{}:streamGenerateContent?alt=sse",
+            trimmed, model.id
+        )
+    }
 }
 
 // Long by design: mirrors the provider's stream shape.
@@ -237,30 +273,7 @@ async fn run_stream(
         }
     }
 
-    // @google/genai default: https://generativelanguage.googleapis.com with the v1beta version
-    // path; a model baseUrl replaces both.
-    let (base_url, api_version) = if model.base_url.is_empty() {
-        (
-            "https://generativelanguage.googleapis.com".to_string(),
-            "v1beta".to_string(),
-        )
-    } else {
-        (
-            model.base_url.trim_end_matches('/').to_string(),
-            String::new(),
-        )
-    };
-    let url = if api_version.is_empty() {
-        format!(
-            "{}/models/{}:streamGenerateContent?alt=sse",
-            base_url, model.id
-        )
-    } else {
-        format!(
-            "{}/{api_version}/models/{}:streamGenerateContent?alt=sse",
-            base_url, model.id
-        )
-    };
+    let url = build_google_url(model);
 
     let mut headers: Vec<(String, String)> = Vec::new();
     for (name, value) in model.headers.iter().flatten() {
@@ -282,7 +295,13 @@ async fn run_stream(
         options.base.session_id.as_deref(),
         &mut headers,
     );
-    headers.push(("x-goog-api-key".into(), api_key));
+    if !api_key.is_empty()
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("x-goog-api-key"))
+    {
+        headers.push(("x-goog-api-key".into(), api_key));
+    }
 
     let mut response: HttpResponse = send(RequestOptions {
         method: reqwest::Method::POST,
@@ -308,14 +327,12 @@ async fn run_stream(
 
     if response.status >= 400 {
         let body = response.read_all_text().await.unwrap_or_default();
-        // The genai `ApiError` carries no `.error` object for the TS classifier (its `code` is
-        // numeric): the class name is the provider error type and the classified form carries no
-        // detail.
+        // Keep `http.body` so `format_stream_failure_message` surfaces Google's JSON `error.message`
+        // while preserving `ApiError` as the `sdk_name` qualifier.
         let mut error =
             ProviderError::from_http_status_body(response.status, &body, response.headers.clone());
         if let ProviderError::Http(http) = &mut error {
             http.sdk_name = Some("ApiError".to_string());
-            http.body = None;
             http.request_id = None;
         }
         return Err(error);
@@ -457,5 +474,146 @@ impl Provider for GoogleGenerativeAiProvider {
         options: Option<&SimpleStreamOptions>,
     ) -> AssistantMessageEventStream {
         stream_simple_google(model, context, options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{ModelCost, ModelInput};
+    use resec_types::JsNumber;
+
+    fn gemini_test_model(provider: &str, id: &str, base_url: &str) -> Model {
+        Model {
+            id: id.to_string(),
+            name: id.to_string(),
+            api: API_GOOGLE_GENERATIVE_AI.to_string(),
+            provider: provider.to_string(),
+            base_url: base_url.to_string(),
+            reasoning: true,
+            thinking_level_map: None,
+            input: vec![ModelInput::Text, ModelInput::Image],
+            cost: ModelCost {
+                input: JsNumber::from(0.0),
+                output: JsNumber::from(0.0),
+                cache_read: JsNumber::from(0.0),
+                cache_write: JsNumber::from(0.0),
+            },
+            context_window: 1_048_576,
+            max_tokens: 65_536,
+            max_tokens_explicit: false,
+            featured: None,
+            headers: None,
+            compat: None,
+        }
+    }
+
+    #[test]
+    fn system_instruction_uses_gemini_content_object_shape() {
+        let model = gemini_test_model(
+            "google",
+            "gemini-2.5-flash",
+            "https://generativelanguage.googleapis.com/v1beta",
+        );
+        let context = Context {
+            system_prompt: Some("You are concise.".to_string()),
+            ..Context::default()
+        };
+        let params = build_params(&model, &context, &GoogleOptions::default());
+        assert_eq!(
+            params["systemInstruction"],
+            json!({ "parts": [{ "text": "You are concise." }] })
+        );
+    }
+
+    #[test]
+    fn builds_google_url_without_duplicating_version_segments() {
+        assert_eq!(
+            build_google_url(&gemini_test_model("google", "gemini-2.5-flash", "")),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_google_url(&gemini_test_model(
+                "google",
+                "gemini-2.5-flash",
+                "https://generativelanguage.googleapis.com"
+            )),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_google_url(&gemini_test_model(
+                "google",
+                "gemini-2.5-flash",
+                "https://generativelanguage.googleapis.com/v1beta"
+            )),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_google_url(&gemini_test_model(
+                "opencode",
+                "gemini-3-flash",
+                "https://opencode.ai/zen/v1"
+            )),
+            "https://opencode.ai/zen/v1/models/gemini-3-flash:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_google_url(&gemini_test_model(
+                "google",
+                "gemini-2.5-flash",
+                "https://proxy.example.com/vertex"
+            )),
+            "https://proxy.example.com/vertex/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_google_url(&gemini_test_model(
+                "google",
+                "gemini-2.5-flash",
+                "https://proxy.example.com/vllm"
+            )),
+            "https://proxy.example.com/vllm/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        );
+    }
+
+    #[tokio::test]
+    async fn surfaces_google_400_json_error_detail() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let err_body = r#"{"error":{"code":400,"message":"Invalid value at 'system_instruction' (type.googleapis.com/google.ai.generativelanguage.v1beta.Content)","status":"INVALID_ARGUMENT"}}"#;
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{err_body}",
+                err_body.len()
+            );
+            socket.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let model = gemini_test_model(
+            "google",
+            "gemini-2.5-flash",
+            &format!("http://{addr}/v1beta"),
+        );
+        let opts = GoogleOptions::from_base(StreamOptions {
+            api_key: Some("test-key".into()),
+            ..Default::default()
+        });
+        let mut reader = stream_google(&model, &Context::default(), Some(&opts));
+        let mut err_msg = None;
+        while let Some(ev) = reader.next_event().await {
+            if let AssistantMessageEvent::Error { error, .. } = ev {
+                err_msg = error.error_message;
+                break;
+            }
+        }
+        let msg = err_msg.expect("error message expected");
+        assert!(msg.contains("ApiError, 400"), "got: {msg}");
+        assert!(
+            msg.contains("Invalid value at 'system_instruction'"),
+            "got: {msg}"
+        );
     }
 }

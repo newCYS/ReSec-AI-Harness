@@ -352,7 +352,13 @@ pub(crate) fn build_headers(
         conversation_id.or(cache_session_id),
         &mut headers,
     );
-    headers.insert(0, ("Authorization".into(), format!("Bearer {api_key}")));
+    if !api_key.is_empty()
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
+        headers.insert(0, ("Authorization".into(), format!("Bearer {api_key}")));
+    }
     headers
 }
 
@@ -663,5 +669,15 @@ mod tests {
                 "{provider}/{id}: missing x-opencode-request"
             );
         }
+    }
+
+    #[test]
+    fn empty_api_key_omits_authorization_header() {
+        let model = models_generated::get_model("openai", "gpt-4").unwrap();
+        let compat = crate::providers::openai_completions::get_compat(model);
+        let headers = build_headers(model, "", None, None, &compat, None);
+        assert!(!headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
     }
 }

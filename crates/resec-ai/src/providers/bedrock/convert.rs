@@ -109,25 +109,25 @@ pub fn normalize_tool_call_id(id: &str) -> String {
 
 /// Validates the mime type and passes the base64 bytes straight through (the AWS JSON protocol
 /// transmits blobs as base64).
-fn create_image_block(mime_type: &str, data: &str) -> Value {
+fn create_image_block(mime_type: &str, data: &str) -> Result<Value, String> {
     let format = match mime_type {
         "image/jpeg" | "image/jpg" => "jpeg",
         "image/png" => "png",
         "image/gif" => "gif",
         "image/webp" => "webp",
-        other => panic!("Unknown image type: {other}"),
+        other => return Err(format!("Unknown image type: {other}")),
     };
     // Fail fast on invalid base64 so the request never leaves with bad bytes.
     if base64::engine::general_purpose::STANDARD
         .decode(data)
         .is_err()
     {
-        panic!("Invalid base64 image data for Bedrock image block");
+        return Err("Invalid base64 image data for Bedrock image block".to_string());
     }
-    json!({
+    Ok(json!({
         "format": format,
         "source": { "bytes": data },
-    })
+    }))
 }
 
 pub fn build_system_prompt(
@@ -156,7 +156,7 @@ pub fn convert_messages(
     context: &Context,
     model: &Model,
     cache_retention: CacheRetention,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, String> {
     let mut result: Vec<Value> = Vec::new();
     let transformed = transform_messages_with_normalizer(&context.messages, model, &|id, _, _| {
         Some(normalize_tool_call_id(id))
@@ -174,16 +174,17 @@ pub fn convert_messages(
                         .iter()
                         .map(|c| match crate::types::user_block_payload(c) {
                             crate::types::UserBlockPayload::Text(text) => {
-                                json!({ "text": sanitize_surrogates(text) })
+                                Ok(json!({ "text": sanitize_surrogates(text) }))
                             }
                             crate::types::UserBlockPayload::Image { data, mime_type } => {
-                                json!({ "image": create_image_block(mime_type, data) })
+                                create_image_block(mime_type, data)
+                                    .map(|image| json!({ "image": image }))
                             }
                             crate::types::UserBlockPayload::Opaque(json) => {
-                                json!({ "text": sanitize_surrogates(&json) })
+                                Ok(json!({ "text": sanitize_surrogates(&json) }))
                             }
                         })
-                        .collect(),
+                        .collect::<Result<Vec<Value>, String>>()?,
                 };
                 result.push(json!({ "role": "user", "content": content_blocks }));
                 i += 1;
@@ -269,20 +270,26 @@ pub fn convert_messages(
                     let Message::ToolResult(current) = &transformed[j] else {
                         break;
                     };
+                    let tool_content = current
+                        .content
+                        .iter()
+                        .map(|c| match crate::types::user_block_payload(c) {
+                            crate::types::UserBlockPayload::Text(text) => {
+                                Ok(json!({ "text": sanitize_surrogates(text) }))
+                            }
+                            crate::types::UserBlockPayload::Image { data, mime_type } => {
+                                create_image_block(mime_type, data)
+                                    .map(|image| json!({ "image": image }))
+                            }
+                            crate::types::UserBlockPayload::Opaque(json) => {
+                                Ok(json!({ "text": sanitize_surrogates(&json) }))
+                            }
+                        })
+                        .collect::<Result<Vec<Value>, String>>()?;
                     tool_results.push(json!({
                         "toolResult": {
                             "toolUseId": current.tool_call_id,
-                            "content": current.content.iter().map(|c| match crate::types::user_block_payload(c) {
-                                crate::types::UserBlockPayload::Text(text) => {
-                                    json!({ "text": sanitize_surrogates(text) })
-                                }
-                                crate::types::UserBlockPayload::Image { data, mime_type } => {
-                                    json!({ "image": create_image_block(mime_type, data) })
-                                }
-                                crate::types::UserBlockPayload::Opaque(json) => {
-                                    json!({ "text": sanitize_surrogates(&json) })
-                                }
-                            }).collect::<Vec<Value>>(),
+                            "content": tool_content,
                             "status": if current.is_error { "error" } else { "success" },
                         }
                     }));
@@ -314,7 +321,7 @@ pub fn convert_messages(
         }
     }
 
-    result
+    Ok(result)
 }
 
 pub fn convert_tool_config(
@@ -405,7 +412,7 @@ pub fn map_stop_reason(reason: Option<&str>) -> crate::types::StopReason {
 
 #[cfg(test)]
 mod supports_always_on_adaptive_thinking_tests {
-    use super::supports_always_on_adaptive_thinking;
+    use super::{create_image_block, supports_always_on_adaptive_thinking};
 
     #[test]
     fn bedrock_always_on_models_reject_sampling_params() {
@@ -425,5 +432,12 @@ mod supports_always_on_adaptive_thinking_tests {
             "us.anthropic.claude-opus-5-v1",
             Some("Claude Opus 5")
         ));
+    }
+
+    #[test]
+    fn create_image_block_rejects_bad_inputs_without_panicking() {
+        assert!(create_image_block("image/svg+xml", "AAAA").is_err());
+        assert!(create_image_block("image/png", "not-valid-base64!!!").is_err());
+        assert!(create_image_block("image/png", "AAAA").is_ok());
     }
 }

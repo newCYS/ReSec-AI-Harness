@@ -604,6 +604,79 @@ mod tests {
     }
 
     #[test]
+    fn test_gemini_2_tool_result_images_preserved_in_followup_user_turn() {
+        let model = dummy_gemini_model("gemini-2.5-flash");
+        let assistant_msg = Message::Assistant(AssistantMessage {
+            content: vec![
+                AssistantContent::ToolCall(ToolCall {
+                    id: "shot_1".to_string(),
+                    name: "screenshot".to_string(),
+                    arguments: serde_json::Map::default(),
+                    thought_signature: None,
+                    rest: serde_json::Map::default(),
+                }),
+                AssistantContent::ToolCall(ToolCall {
+                    id: "shot_2".to_string(),
+                    name: "screenshot".to_string(),
+                    arguments: serde_json::Map::default(),
+                    thought_signature: None,
+                    rest: serde_json::Map::default(),
+                }),
+            ],
+            api: model.api.clone(),
+            provider: model.provider.clone(),
+            model: model.id.clone(),
+            response_model: None,
+            response_id: None,
+            diagnostics: None,
+            usage: Usage::default(),
+            stop_reason: StopReason::ToolUse,
+            stop_reason_raw: None,
+            error_message: None,
+            timestamp: 1_700_000_000,
+            rest: serde_json::Map::default(),
+        });
+        let img = |b64: &str| {
+            UserOrToolContent::Image(ImageContent {
+                data: b64.to_string(),
+                mime_type: "image/png".to_string(),
+                rest: serde_json::Map::default(),
+            })
+        };
+        let tool_1 = Message::ToolResult(ToolResultMessage {
+            tool_call_id: "shot_1".to_string(),
+            tool_name: "screenshot".to_string(),
+            content: vec![img("AAAA")],
+            details: None,
+            is_error: false,
+            timestamp: 1_700_000_001,
+            rest: serde_json::Map::default(),
+        });
+        let tool_2 = Message::ToolResult(ToolResultMessage {
+            tool_call_id: "shot_2".to_string(),
+            tool_name: "screenshot".to_string(),
+            content: vec![img("BBBB")],
+            details: None,
+            is_error: false,
+            timestamp: 1_700_000_002,
+            rest: serde_json::Map::default(),
+        });
+        let context = Context {
+            system_prompt: None,
+            messages: vec![assistant_msg, tool_1, tool_2],
+            tools: None,
+        };
+
+        let converted = convert_messages(&model, &context);
+        let inline_datas: Vec<&str> = converted
+            .iter()
+            .flat_map(|turn| turn["parts"].as_array().into_iter().flatten())
+            .filter_map(|part| part.pointer("/inlineData/data").and_then(Value::as_str))
+            .collect();
+        assert_eq!(inline_datas, vec!["AAAA", "BBBB"]);
+    }
+
+    #[test]
     fn test_gemini_tool_declarations_and_config() {
         let tools = vec![Tool {
             name: "get_weather".to_string(),
