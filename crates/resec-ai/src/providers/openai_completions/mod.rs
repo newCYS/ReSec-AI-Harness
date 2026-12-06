@@ -140,6 +140,7 @@ pub fn detect_compat(model: &Model) -> ResolvedCompat {
         || is_zai
         || is_moonshot
         || provider == "opencode"
+        || provider == "opencode-go"
         || base_url.contains("opencode.ai")
         || is_cloudflare_workers_ai
         || is_cloudflare_ai_gateway

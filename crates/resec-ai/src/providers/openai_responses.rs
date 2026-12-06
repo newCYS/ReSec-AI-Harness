@@ -182,6 +182,11 @@ fn build_headers(
             headers.push((name.clone(), value.clone()));
         }
     }
+    crate::providers::opencode_headers::apply_opencode_headers(
+        model,
+        options.base.session_id.as_deref().or(cache_session_id),
+        &mut headers,
+    );
     headers.push(("Authorization".into(), format!("Bearer {api_key}")));
     headers
 }
@@ -565,6 +570,21 @@ mod tests {
         assert_eq!(
             params.get("reasoning"),
             Some(&json!({ "effort": "xhigh", "summary": "auto" }))
+        );
+    }
+
+    #[test]
+    fn opencode_responses_emits_x_opencode_session_header() {
+        let model = crate::models_generated::get_model("opencode", "gpt-5")
+            .expect("catalog carries opencode/gpt-5");
+        let mut options = OpenAIResponsesOptions::from_base(StreamOptions::default());
+        options.base.session_id = Some("resp-sess-1".into());
+        let headers = build_headers(model, "k", &options, None);
+        assert!(
+            headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("x-opencode-session") && v == "resp-sess-1"),
+            "missing x-opencode-session in {headers:?}"
         );
     }
 }

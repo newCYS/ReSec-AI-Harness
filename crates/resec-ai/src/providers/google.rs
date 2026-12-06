@@ -277,6 +277,11 @@ async fn run_stream(
             headers.push(("session_id".into(), session_id.clone()));
         }
     }
+    crate::providers::opencode_headers::apply_opencode_headers(
+        model,
+        options.base.session_id.as_deref(),
+        &mut headers,
+    );
     headers.push(("x-goog-api-key".into(), api_key));
 
     let mut response: HttpResponse = send(RequestOptions {

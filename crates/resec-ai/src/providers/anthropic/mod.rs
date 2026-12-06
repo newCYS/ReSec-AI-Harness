@@ -418,6 +418,7 @@ pub(crate) fn build_request_headers(
     }
 
     let mut pairs = headers_to_pairs(&default_headers);
+    crate::providers::opencode_headers::apply_opencode_headers(model, session_id, &mut pairs);
     // The Anthropic SDK always sends the API version; mirror it.
     pairs.insert(0, ("anthropic-version".into(), "2023-06-01".into()));
     if model.provider == "cloudflare-ai-gateway" || model.provider == "github-copilot" || is_oauth {
@@ -625,5 +626,20 @@ mod subscription_identity_tests {
         assert_eq!(header("x-app"), Some("cli"));
         let beta = header("anthropic-beta").expect("the OAuth request sends the claude-code beta");
         assert!(beta.contains("claude-code-20250219"));
+    }
+
+    #[test]
+    fn opencode_anthropic_requests_send_x_opencode_session() {
+        let mut model = test_model();
+        model.provider = "opencode".into();
+        model.base_url = "https://opencode.ai/zen".into();
+        let (headers, _) =
+            build_request_headers(&model, "oc_sk_test", false, false, None, Some("ant-sess-9"));
+        assert!(
+            headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("x-opencode-session") && v == "ant-sess-9"),
+            "missing x-opencode-session in {headers:?}"
+        );
     }
 }

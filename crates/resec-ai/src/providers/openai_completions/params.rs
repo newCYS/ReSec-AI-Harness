@@ -347,8 +347,12 @@ pub(crate) fn build_headers(
         }
     }
 
+    crate::providers::opencode_headers::apply_opencode_headers(
+        model,
+        conversation_id.or(cache_session_id),
+        &mut headers,
+    );
     headers.insert(0, ("Authorization".into(), format!("Bearer {api_key}")));
-    let _ = conversation_id;
     headers
 }
 
@@ -624,5 +628,40 @@ mod tests {
         // The clamped ladder stops at the map's addressable top.
         let params = reasoning_params_for(&model, ModelThinkingLevel::Max);
         assert_eq!(params.get("reasoning"), Some(&json!({ "effort": "xhigh" })));
+    }
+
+    #[test]
+    fn opencode_completions_emits_x_opencode_session_with_and_without_cache_session() {
+        let compat = crate::providers::openai_completions::get_compat(
+            models_generated::get_model("opencode-go", "deepseek-v4-flash")
+                .expect("catalog carries opencode-go/deepseek-v4-flash"),
+        );
+        for (provider, id, conv) in [
+            ("opencode", "big-pickle", Some("sess-zen-1")),
+            ("opencode-go", "deepseek-v4-flash", Some("sess-go-1")),
+            ("opencode-go", "deepseek-v4-flash", None),
+        ] {
+            let model = models_generated::get_model(provider, id)
+                .unwrap_or_else(|| panic!("catalog carries {provider}/{id}"));
+            let headers = build_headers(model, "k", None, None, &compat, conv);
+            let session = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("x-opencode-session"))
+                .map_or_else(
+                    || panic!("{provider}/{id}: missing x-opencode-session"),
+                    |(_, v)| v.as_str(),
+                );
+            if let Some(expected) = conv {
+                assert_eq!(session, expected);
+            } else {
+                assert!(session.starts_with("resec-ses-"), "got {session}");
+            }
+            assert!(
+                headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("x-opencode-request")),
+                "{provider}/{id}: missing x-opencode-request"
+            );
+        }
     }
 }
