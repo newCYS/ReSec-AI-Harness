@@ -6,18 +6,72 @@ use crate::{Line, Span};
 use ratatui::style::Style;
 use serde_json::Value;
 
-use crate::theme::{Theme, ThemeBg, ThemeColor};
+use crate::theme::{ColorMode, Theme, ThemeBg, ThemeColor};
+use ratatui::style::Color;
 
-/// The compact 7-row brand butterfly.
-pub const PRIME_COMPACT_BUTTERFLY_LOGO: &str = concat!(
-    "                 \u{2597}\u{2584}\u{2584}\u{2588}\u{2580}\n",
-    "   \u{2588}\u{2588}\u{2588}\u{2584}       \u{2597}\u{2584}\u{2588}\u{2588}\u{2588}\u{2580}\n",
-    "  \u{2597}\u{2588}\u{259b}\u{2590}\u{2588}\u{2599}   \u{2597}\u{2584}\u{2588}\u{2580}\u{2597}\u{2588}\u{2580}\n",
-    " \u{2597}\u{2588}\u{259b} \u{259f}\u{2588}\u{2588}\u{2599}\u{2584}\u{2588}\u{2588}\u{259b} \u{259f}\u{259b}\n",
-    " \u{2597}\u{259f}\u{258c} \u{2590}\u{2588}\u{2588}\u{2588}\u{259b}\u{2598}\u{2597}\u{2584}\u{2588}\u{2596}\n",
-    "\u{259f}\u{2588}\u{2588}\u{2588}\u{2584}  \u{2584}\u{2584}\u{259f}\u{2588}\u{2588}\u{2588}\u{2580}\n",
-    "\u{259c}\u{2588}\u{259b}\u{2580}\u{2598}  \u{259c}\u{2588}\u{259b}\u{2580}\u{2598}",
-);
+/// ReSec AI brand teal (`#00B7B1`) for the lower-left accent slash of the monogram.
+pub const RESEC_BRAND_TEAL_RGB: (u8, u8, u8) = (0, 183, 177);
+
+/// The compact 7-row ReSec AI geometric R monogram (`18x7` half-block glyphs paired
+/// with per-cell tone masks: `'W'` = primary text, `'T'` = teal accent, `'.'` = transparent).
+pub const RESEC_MONOGRAM_ROWS: [(&str, &str); 7] = [
+    ("  \u{2580}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2584}  ", "..WWWWWWWWWWWWWW.."),
+    ("    \u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2588}\u{2588}\u{2588}\u{2584}", "....WWWWWWWWWWWWWW"),
+    ("    \u{2584}\u{2584}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588} \u{2588}\u{2588}\u{2588}", "....WWWWWWWWWW.WWW"),
+    ("  \u{2584}\u{2588}\u{2588}\u{2588}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2584}\u{2588}\u{2588}\u{2588}\u{2580}", "..WWWWWWWWWWWWWWWW"),
+    ("\u{2584}\u{2588}\u{2588}\u{2588}\u{2580}\u{2584}\u{2588}\u{2588}\u{2580}\u{2584}\u{2584}\u{2588}\u{2588}\u{2588}\u{2588}\u{2580}  ", "WWWWWTTTTWWWWWWW.."),
+    ("\u{2588}\u{2588}\u{2580}\u{2584}\u{2588}\u{2588}\u{2580}  \u{2580}\u{2580}\u{2588}\u{2588}\u{2588}\u{2588}\u{2584}  ", "WWWTTTT..WWWWWWW.."),
+    ("\u{2580}\u{2584}\u{2588}\u{2588}\u{2580}       \u{2580}\u{2588}\u{2588}\u{2588}\u{2588}\u{2584}", "WTTTT.......WWWWWW"),
+];
+
+/// Terminal foreground style for the ReSec AI teal accent (`#00B7B1`), quantized on 256-color terminals.
+#[must_use]
+pub(crate) fn resec_brand_teal_style(theme: &Theme) -> Style {
+    let color = match theme.mode {
+        ColorMode::TrueColor => Color::Rgb(
+            RESEC_BRAND_TEAL_RGB.0,
+            RESEC_BRAND_TEAL_RGB.1,
+            RESEC_BRAND_TEAL_RGB.2,
+        ),
+        ColorMode::Color256 => Color::Indexed(crate::theme::rgb_to_256(RESEC_BRAND_TEAL_RGB)),
+    };
+    Style::default().fg(color)
+}
+
+/// Group one row of the geometric R monogram into minimal styled spans.
+fn render_monogram_row(row_index: usize, theme: &Theme) -> Line {
+    let Some((glyphs, tones)) = RESEC_MONOGRAM_ROWS.get(row_index) else {
+        return Vec::new();
+    };
+    let text_style = theme.fg_style(ThemeColor::Text);
+    let teal_style = resec_brand_teal_style(theme);
+    let mut line: Line = Vec::new();
+    let mut current_tone: Option<char> = None;
+    let mut segment = String::new();
+    let flush = |tone: char, content: String, out: &mut Line| {
+        if content.is_empty() {
+            return;
+        }
+        let style = match tone {
+            'W' => text_style,
+            'T' => teal_style,
+            _ => Style::default(),
+        };
+        out.push(Span::styled(content, style));
+    };
+    for (ch, tone) in glyphs.chars().zip(tones.chars()) {
+        if current_tone != Some(tone) {
+            if let Some(prev) = current_tone.replace(tone) {
+                flush(prev, std::mem::take(&mut segment), &mut line);
+            }
+        }
+        segment.push(ch);
+    }
+    if let Some(prev) = current_tone {
+        flush(prev, segment, &mut line);
+    }
+    line
+}
 
 /// Truncate a plain string to a visible width (cut on grapheme
 /// boundaries, appending the ellipsis).
@@ -336,17 +390,16 @@ pub fn render_top_bar(state: &ChromeState, theme: &Theme, width: usize) -> Line 
     line
 }
 
-/// The brand splash: butterfly logo beside the version/model/cwd metadata
+/// The brand splash: geometric R monogram beside the version/model/cwd metadata
 /// (TS `BrandSplashHeader`, `topPadding` always on).
 #[must_use]
 pub fn render_splash(state: &ChromeState, theme: &Theme, width: usize) -> Vec<Line> {
     let safe_width = width.max(1);
     let padding_x = usize::from(safe_width > 1);
     let content_width = safe_width.saturating_sub(padding_x * 2).max(1);
-    let logo_raw: Vec<&str> = PRIME_COMPACT_BUTTERFLY_LOGO.split('\n').collect();
-    let logo_canvas_width = logo_raw
+    let logo_canvas_width = RESEC_MONOGRAM_ROWS
         .iter()
-        .map(|line| str_width(line))
+        .map(|(line, _)| str_width(line))
         .max()
         .unwrap_or(0);
     let gutter = 3usize;
@@ -410,21 +463,21 @@ pub fn render_splash(state: &ChromeState, theme: &Theme, width: usize) -> Vec<Li
     }
 
     let mut lines: Vec<Line> = vec![Vec::new()];
-    let row_count = logo_raw.len().max(meta_lines.len());
+    let row_count = RESEC_MONOGRAM_ROWS.len().max(meta_lines.len());
     let meta_start = if show_logo {
         (row_count - meta_lines.len()) / 2
     } else {
         0
     };
-    let logo_text = theme.fg_style(ThemeColor::Text);
     for index in 0..row_count {
         let mut spans: Line = Vec::new();
         let pad = if padding_x > 0 { " " } else { "" };
         spans.push(Span::styled(pad.to_string(), Style::default()));
         if show_logo {
-            let logo_line = logo_raw.get(index).copied().unwrap_or("");
-            spans.push(Span::styled(logo_line.to_string(), logo_text));
-            let fill = logo_canvas_width.saturating_sub(str_width(logo_line)) + gutter;
+            let logo_spans = render_monogram_row(index, theme);
+            let logo_row_width: usize = logo_spans.iter().map(|s| str_width(&s.content)).sum();
+            spans.extend(logo_spans);
+            let fill = logo_canvas_width.saturating_sub(logo_row_width) + gutter;
             spans.push(Span::styled(" ".repeat(fill), Style::default()));
         }
         let meta_index = index as isize - meta_start as isize;

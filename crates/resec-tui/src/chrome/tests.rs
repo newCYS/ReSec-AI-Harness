@@ -659,7 +659,25 @@ fn splash_renders_logo_version_model_and_cwd() {
     assert!(lines.iter().any(|l| text(l).contains("cwd /tmp/project")));
     assert!(lines
         .iter()
-        .any(|l| text(l).contains("\u{2597}\u{2584}\u{2584}")));
+        .any(|l| text(l).contains("\u{2580}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}")));
+    assert!(
+        !lines
+            .iter()
+            .any(|l| text(l).contains("\u{2597}\u{2584}\u{2584}\u{2588}\u{2580}")),
+        "old butterfly logo must not render"
+    );
+    let teal = ratatui::style::Color::Rgb(
+        RESEC_BRAND_TEAL_RGB.0,
+        RESEC_BRAND_TEAL_RGB.1,
+        RESEC_BRAND_TEAL_RGB.2,
+    );
+    assert!(
+        lines
+            .iter()
+            .flat_map(|l| l.iter())
+            .any(|s| s.style.fg == Some(teal)),
+        "monogram slash must render with teal brand accent"
+    );
 }
 
 #[test]

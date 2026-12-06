@@ -401,7 +401,7 @@ impl SessionUi {
             return match bang {
                 crate::bash_bang::BashBang::Bare => Ok(()),
                 crate::bash_bang::BashBang::Run(shortcut) => {
-                    self.run_chat_bash(text, &shortcut, view).await
+                    Box::pin(self.run_chat_bash(text, &shortcut, view)).await
                 }
             };
         }
@@ -438,7 +438,7 @@ impl SessionUi {
             return Ok(());
         }
         if text.starts_with('/') {
-            return self.handle_slash(text, behavior, view).await;
+            return Box::pin(self.handle_slash(text, behavior, view)).await;
         }
         self.send_prompt(text, behavior, view)
     }

@@ -91,7 +91,7 @@ jobs:
         if: matrix.platform == 'win32-x64'
         shell: pwsh
         env:
-          RUSTFLAGS: '-C target-feature=+crt-static'
+          RUSTFLAGS: '-C target-feature=+crt-static -C link-arg=/STACK:8388608'
         run: |
           cargo build --release --locked --target "${{ matrix.target }}" -p resec-cli --bin resec
           New-Item -ItemType Directory -Path dist -Force | Out-Null

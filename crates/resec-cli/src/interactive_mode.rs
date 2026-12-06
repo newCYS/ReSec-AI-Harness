@@ -44,152 +44,178 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
         )),
     )?;
     let configuration_load_ms = configuration_load_started.elapsed().as_millis() as u64;
-    // The telemetry disclosure renders inside the TUI (TS
-    // agent-session-services' session diagnostic): the interactive
-    // attach pushes the info row once per installation, deferred behind
-    // onboarding — a pre-TUI stderr print would be hidden by the alt
-    // screen.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("build the interactive runtime")?;
+    let options = options.clone();
     let startup_started = std::time::Instant::now();
-    runtime.block_on(async {
-        // The `agent startup stage` telemetry: the configuration-load and
-        // session-attach stages measured on the same one-shot client as `startup`.
-        let startup_kind: &'static str =
-            if options.session.resume.is_some() || options.session.continue_recent {
-                "resumed"
-            } else {
-                "cold"
-            };
-        let mut startup_telemetry = (!options.config.telemetry_disabled).then(|| {
-            let agent_dir = options.config.agent_dir.clone();
-            let settings =
-                resec_core::settings::SettingsManager::create(&options.config.cwd, &agent_dir);
-            resec_core::session_engine::telemetry::build_client(&settings, &agent_dir)
-        });
-        // The onboarding `entry`/`ready` stages defer to here: an inert client
-        // before the runtime exists would drop the events.
-        if !pending_onboarding_stages.is_empty() {
-            let agent_dir = options.config.agent_dir.clone();
-            let settings =
-                resec_core::settings::SettingsManager::create(&options.config.cwd, &agent_dir);
-            if !crate::mode::telemetry_disabled(&settings) {
-                let client =
-                    resec_core::session_engine::telemetry::build_client(&settings, &agent_dir);
-                for stage in &pending_onboarding_stages {
-                    stage.track(&client);
-                }
-            }
-        }
-        if let Some(client) = startup_telemetry.as_ref() {
-            resec_telemetry::AgentStartupStage {
-                stage: "configuration_load",
-                outcome: "completed",
-                duration_ms: Some(configuration_load_ms),
-                startup_kind: Some(startup_kind),
-                timing_scope: Some("system_work"),
-            }
-            .track(client);
-        }
-        let attach_started = std::time::Instant::now();
-        ensure_daemon_running(&tui_options.socket_path, &tui_options.cwd).await?;
-        if let Some(client) = startup_telemetry.as_ref() {
-            resec_telemetry::AgentStartupStage {
-                stage: "session_attach",
-                outcome: "completed",
-                duration_ms: Some(attach_started.elapsed().as_millis() as u64),
-                startup_kind: Some(startup_kind),
-                timing_scope: Some("system_work"),
-            }
-            .track(client);
-        }
-        // `startup` (schema v1): process entry to a ready interactive
-        // session environment (daemon listening). Emitted through a
-        // one-shot client; the session's own telemetry rides the daemon
-        // worker. The flush handle rides to the end of the run — the
-        // quick-exit join below bounds delivery on a fast quit.
-        let startup_flush = startup_telemetry.take().map(|client| {
-            let daemon_ready_ms = startup_started.elapsed().as_millis() as u64;
-            let mut properties = resec_telemetry::base_properties("interactive");
-            properties.set("duration_ms", serde_json::Value::from(daemon_ready_ms));
-            let mut phase_timings = resec_telemetry::Properties::new();
-            phase_timings.set("daemon_ready", serde_json::Value::from(daemon_ready_ms));
-            properties.set_map("phase_timings", &phase_timings);
-            client.track("startup", properties);
-            resec_telemetry::AgentStartupStage {
-                stage: "ui_ready",
-                outcome: "completed",
-                duration_ms: Some(daemon_ready_ms),
-                startup_kind: Some(startup_kind),
-                timing_scope: Some("system_work"),
-            }
-            .track(&client);
-            flush_startup_telemetry(client)
-        });
-        // `resec agents` and bare `--resume` open the agents view
-        // (TS `agentsViewRequested`); the view then opens sessions, and a
-        // session exits back into the view until the user exits it. TS gates
-        // the explicit `agents` request on completed onboarding (a fresh
-        // install shows the first-run notice first); bare `--resume` opens
-        // the view regardless. `--continue` joins them when a candidate
-        // session exists: the view opens preselected on the newest saved
-        // session for the cwd (the notice names it) so the user confirms
-        // what continues instead of a blind newest-resume.
-        let continue_view = continue_recent_view(options, tui_options.onboarding.is_some());
-        let agents_view = should_open_agents_view(
-            options,
-            tui_options.onboarding.is_some(),
-            continue_view.is_some(),
-        );
-        // The interactive dispatch, one future so EVERY exit — the view
-        // loop's, the session run's, a failed open's error return —
-        // passes the quick-exit join below.
-        let run = async {
-            if agents_view {
-                let (anchor, notice) = continue_view.map_or((None, None), |view| {
-                    (Some(view.session_id), Some(view.notice))
+    // Run the Tokio block_on future on a dedicated 8 MiB stack OS thread so
+    // Windows callers outside the CLI binary's own thread still get an 8 MiB
+    // UI stack budget.
+    let ui_thread = std::thread::Builder::new()
+        .name("resec-tui".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || -> Result<()> {
+            // The telemetry disclosure renders inside the TUI (TS
+            // agent-session-services' session diagnostic): the interactive
+            // attach pushes the info row once per installation, deferred behind
+            // onboarding — a pre-TUI stderr print would be hidden by the alt
+            // screen.
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .context("build the interactive runtime")?;
+            runtime.block_on(async move {
+                // The `agent startup stage` telemetry: the configuration-load and
+                // session-attach stages measured on the same one-shot client as `startup`.
+                let startup_kind: &'static str =
+                    if options.session.resume.is_some() || options.session.continue_recent {
+                        "resumed"
+                    } else {
+                        "cold"
+                    };
+                let mut startup_telemetry = (!options.config.telemetry_disabled).then(|| {
+                    let agent_dir = options.config.agent_dir.clone();
+                    let settings = resec_core::settings::SettingsManager::create(
+                        &options.config.cwd,
+                        &agent_dir,
+                    );
+                    resec_core::session_engine::telemetry::build_client(&settings, &agent_dir)
                 });
-                run_agents_view_flow(tui_options, anchor, notice).await
-            } else {
-                let outcome =
-                    resec_tui::interactive::run_interactive(tui_options.clone(), UiMode::Terminal)
-                        .await?;
-                // TS `main.ts`: a direct session run closes into the agents view
-                // when the exit came through agents-back or `/resume`
-                // (`launchAgentsView` anchored on the session just left); every
-                // other exit (ctrl+c/ctrl+d, `/quit`) ends the process.
-                if outcome.return_to_agents_view {
-                    // A startup attach that fell back to the view has no session
-                    // identity to anchor on; its notice seeds the view's status
-                    // line instead.
-                    let anchor =
-                        (!outcome.session_id.is_empty()).then(|| outcome.session_id.clone());
-                    run_agents_view_flow(tui_options, anchor, outcome.agents_view_notice).await
-                } else {
-                    print_resume_hint(outcome.resume_hint.as_deref());
-                    Ok(())
+                // The onboarding `entry`/`ready` stages defer to here: an inert client
+                // before the runtime exists would drop the events.
+                if !pending_onboarding_stages.is_empty() {
+                    let agent_dir = options.config.agent_dir.clone();
+                    let settings = resec_core::settings::SettingsManager::create(
+                        &options.config.cwd,
+                        &agent_dir,
+                    );
+                    if !crate::mode::telemetry_disabled(&settings) {
+                        let client = resec_core::session_engine::telemetry::build_client(
+                            &settings, &agent_dir,
+                        );
+                        for stage in &pending_onboarding_stages {
+                            stage.track(&client);
+                        }
+                    }
                 }
-            }
-        };
-        let result = run.await;
-        // The quick-exit join: the runtime that owns the handed-off drain
-        // dies with this block, so a run that ends inside the delivery
-        // window (a fast quit — the sink allows up to 1.5s) would lose
-        // the startup events to the teardown. The same shared exit bound
-        // `tui exit` and the agents-view exit report already join under
-        // applies here: the drain delivers (typical ~150ms) or drops,
-        // bounded — never cut mid-POST.
-        if let Some(flush) = startup_flush {
-            let _ = tokio::time::timeout(
-                Duration::from_millis(resec_tui::interactive::TELEMETRY_EXIT_TIMEOUT_MS),
-                flush,
-            )
-            .await;
-        }
-        result
-    })?;
+                if let Some(client) = startup_telemetry.as_ref() {
+                    resec_telemetry::AgentStartupStage {
+                        stage: "configuration_load",
+                        outcome: "completed",
+                        duration_ms: Some(configuration_load_ms),
+                        startup_kind: Some(startup_kind),
+                        timing_scope: Some("system_work"),
+                    }
+                    .track(client);
+                }
+                let attach_started = std::time::Instant::now();
+                ensure_daemon_running(&tui_options.socket_path, &tui_options.cwd).await?;
+                if let Some(client) = startup_telemetry.as_ref() {
+                    resec_telemetry::AgentStartupStage {
+                        stage: "session_attach",
+                        outcome: "completed",
+                        duration_ms: Some(attach_started.elapsed().as_millis() as u64),
+                        startup_kind: Some(startup_kind),
+                        timing_scope: Some("system_work"),
+                    }
+                    .track(client);
+                }
+                // `startup` (schema v1): process entry to a ready interactive
+                // session environment (daemon listening). Emitted through a
+                // one-shot client; the session's own telemetry rides the daemon
+                // worker. The flush handle rides to the end of the run — the
+                // quick-exit join below bounds delivery on a fast quit.
+                let startup_flush = startup_telemetry.take().map(|client| {
+                    let daemon_ready_ms = startup_started.elapsed().as_millis() as u64;
+                    let mut properties = resec_telemetry::base_properties("interactive");
+                    properties.set("duration_ms", serde_json::Value::from(daemon_ready_ms));
+                    let mut phase_timings = resec_telemetry::Properties::new();
+                    phase_timings.set("daemon_ready", serde_json::Value::from(daemon_ready_ms));
+                    properties.set_map("phase_timings", &phase_timings);
+                    client.track("startup", properties);
+                    resec_telemetry::AgentStartupStage {
+                        stage: "ui_ready",
+                        outcome: "completed",
+                        duration_ms: Some(daemon_ready_ms),
+                        startup_kind: Some(startup_kind),
+                        timing_scope: Some("system_work"),
+                    }
+                    .track(&client);
+                    flush_startup_telemetry(client)
+                });
+                // `resec agents` and bare `--resume` open the agents view
+                // (TS `agentsViewRequested`); the view then opens sessions, and a
+                // session exits back into the view until the user exits it. TS gates
+                // the explicit `agents` request on completed onboarding (a fresh
+                // install shows the first-run notice first); bare `--resume` opens
+                // the view regardless. `--continue` joins them when a candidate
+                // session exists: the view opens preselected on the newest saved
+                // session for the cwd (the notice names it) so the user confirms
+                // what continues instead of a blind newest-resume.
+                let continue_view =
+                    continue_recent_view(&options, tui_options.onboarding.is_some());
+                let agents_view = should_open_agents_view(
+                    &options,
+                    tui_options.onboarding.is_some(),
+                    continue_view.is_some(),
+                );
+                // The interactive dispatch, one future so EVERY exit — the view
+                // loop's, the session run's, a failed open's error return —
+                // passes the quick-exit join below.
+                let run = async {
+                    if agents_view {
+                        let (anchor, notice) = continue_view.map_or((None, None), |view| {
+                            (Some(view.session_id), Some(view.notice))
+                        });
+                        Box::pin(run_agents_view_flow(tui_options, anchor, notice)).await
+                    } else {
+                        let outcome = Box::pin(resec_tui::interactive::run_interactive(
+                            tui_options.clone(),
+                            UiMode::Terminal,
+                        ))
+                        .await?;
+                        // TS `main.ts`: a direct session run closes into the agents view
+                        // when the exit came through agents-back or `/resume`
+                        // (`launchAgentsView` anchored on the session just left); every
+                        // other exit (ctrl+c/ctrl+d, `/quit`) ends the process.
+                        if outcome.return_to_agents_view {
+                            // A startup attach that fell back to the view has no session
+                            // identity to anchor on; its notice seeds the view's status
+                            // line instead.
+                            let anchor = (!outcome.session_id.is_empty())
+                                .then(|| outcome.session_id.clone());
+                            Box::pin(run_agents_view_flow(
+                                tui_options,
+                                anchor,
+                                outcome.agents_view_notice,
+                            ))
+                            .await
+                        } else {
+                            print_resume_hint(outcome.resume_hint.as_deref());
+                            Ok(())
+                        }
+                    }
+                };
+                let result = run.await;
+                // The quick-exit join: the runtime that owns the handed-off drain
+                // dies with this block, so a run that ends inside the delivery
+                // window (a fast quit — the sink allows up to 1.5s) would lose
+                // the startup events to the teardown. The same shared exit bound
+                // `tui exit` and the agents-view exit report already join under
+                // applies here: the drain delivers (typical ~150ms) or drops,
+                // bounded — never cut mid-POST.
+                if let Some(flush) = startup_flush {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(resec_tui::interactive::TELEMETRY_EXIT_TIMEOUT_MS),
+                        flush,
+                    )
+                    .await;
+                }
+                result
+            })
+        })
+        .context("spawn the interactive UI thread")?;
+    ui_thread
+        .join()
+        .map_err(|_| anyhow!("ReSec AI interactive UI thread panicked"))??;
     // tmux (verified on 3.2a) can drop the pane's final output when the process
     // dies immediately after writing it; holding briefly lets the terminal apply it.
     std::thread::sleep(Duration::from_millis(300));

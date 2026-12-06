@@ -468,22 +468,22 @@ impl SessionUi {
         // The `/model` picker owns the frame while open: its keys go before the
         // editor, viewport keys, and Ctrl+C.
         if view.model_picker.is_some() {
-            return self.handle_model_picker_key(key, view).await;
+            return Box::pin(self.handle_model_picker_key(key, view)).await;
         }
         // The `/effort` picker owns the frame the same way.
         if view.choice_picker.is_some() {
-            return self.handle_choice_picker_key(key, view).await;
+            return Box::pin(self.handle_choice_picker_key(key, view)).await;
         }
         if view.mcp_view.is_some() {
             return self.handle_mcp_view_key(key, view);
         }
         // The factory page owns the frame the same way.
         if view.factory_view.is_some() {
-            return self.handle_factory_view_key(key, view).await;
+            return Box::pin(self.handle_factory_view_key(key, view)).await;
         }
         // The `/heartbeats` view owns the frame the same way.
         if view.heartbeats_picker.is_some() {
-            return self.handle_heartbeats_picker_key(key, view).await;
+            return Box::pin(self.handle_heartbeats_picker_key(key, view)).await;
         }
         if view.bash_view.is_some() {
             return self.handle_bash_view_key(key, view);
@@ -495,22 +495,22 @@ impl SessionUi {
             return self.handle_info_panel_key(key, view);
         }
         if view.tree_selector.is_some() {
-            return self.handle_tree_selector_key(key, view).await;
+            return Box::pin(self.handle_tree_selector_key(key, view)).await;
         }
         if view.fork_selector.is_some() {
-            return self.handle_fork_selector_key(key, view).await;
+            return Box::pin(self.handle_fork_selector_key(key, view)).await;
         }
         if view.confirm.is_some() {
-            return self.handle_confirm_key(key, view).await;
+            return Box::pin(self.handle_confirm_key(key, view)).await;
         }
         if view.provider_auth.is_some() {
-            return self.handle_provider_auth_key(key, view).await;
+            return Box::pin(self.handle_provider_auth_key(key, view)).await;
         }
         if view.auth_panel.is_some() {
             return self.handle_auth_panel_key(key, view);
         }
         if view.settings_menu.is_some() {
-            return self.handle_settings_menu_key(key, view).await;
+            return Box::pin(self.handle_settings_menu_key(key, view)).await;
         }
         // The `/share` loader owns the frame while an upload runs.
         if view.share_loader.is_some() {
@@ -744,7 +744,7 @@ impl SessionUi {
             // A completion request parked by this same press must not materialize
             // a dropdown over the picker on the next idle tick.
             view.editor.cancel_autocomplete();
-            self.open_model_picker(view, "").await?;
+            Box::pin(self.open_model_picker(view, "")).await?;
             // The picker opens over the user's own text (a draft or browsed
             // message), so its apply must keep it.
             self.picker_restored_draft = true;
@@ -855,7 +855,7 @@ impl SessionUi {
         }
         // The `/new` flow; fires with a draft too (no editor-text gate).
         if view.editor.keybindings().matches(&id, "app.session.new") {
-            self.start_new_session(view).await?;
+            Box::pin(self.start_new_session(view)).await?;
             self.dirty = true;
             return Ok(());
         }
@@ -894,12 +894,12 @@ impl SessionUi {
         if view.editor.get_text().trim().is_empty() {
             let kb = view.editor.keybindings();
             if kb.matches(&id, "app.session.tree") {
-                self.open_tree_selector(view, None).await?;
+                Box::pin(self.open_tree_selector(view, None)).await?;
                 self.dirty = true;
                 return Ok(());
             }
             if kb.matches(&id, "app.session.fork") {
-                self.open_fork_selector(view).await?;
+                Box::pin(self.open_fork_selector(view)).await?;
                 self.dirty = true;
                 return Ok(());
             }
@@ -945,11 +945,11 @@ impl SessionUi {
                 for event in view.editor.take_events() {
                     if let crate::editor::EditorEvent::Submitted(text) = event {
                         if self.queue_selection.is_browsing() {
-                            self.apply_queue_selection(&text, QueueLane::FollowUp, view)
+                            Box::pin(self.apply_queue_selection(&text, QueueLane::FollowUp, view))
                                 .await?;
                         } else {
                             view.editor.add_to_history(&text);
-                            self.submit_prompt(&text, SubmitBehavior::FollowUp, view)
+                            Box::pin(self.submit_prompt(&text, SubmitBehavior::FollowUp, view))
                                 .await?;
                         }
                     }
@@ -982,7 +982,7 @@ impl SessionUi {
                 }
                 match command.as_str() {
                     "model" => {
-                        self.open_model_picker(view, partial.trim()).await?;
+                        Box::pin(self.open_model_picker(view, partial.trim())).await?;
                         // Belt-and-braces (the picker always mounts here); keeps the
                         // failed-open contract symmetric with the mcp arm.
                         if view.model_picker.is_none() {
@@ -993,7 +993,7 @@ impl SessionUi {
                         return Ok(());
                     }
                     "mcp" => {
-                        self.open_mcp_view("/mcp", view, partial.trim()).await?;
+                        Box::pin(self.open_mcp_view("/mcp", view, partial.trim())).await?;
                         // A failed roster load leaves no view mounted; the flag must not leak into
                         // the NEXT picker.
                         if view.mcp_view.is_none() {
@@ -1038,12 +1038,11 @@ impl SessionUi {
             match event {
                 crate::editor::EditorEvent::Submitted(text) => {
                     if self.queue_selection.is_browsing() {
-                        self.apply_queue_selection(&text, QueueLane::Steering, view)
+                        Box::pin(self.apply_queue_selection(&text, QueueLane::Steering, view))
                             .await?;
                     } else {
                         view.editor.add_to_history(&text);
-                        self.submit_prompt(&text, SubmitBehavior::Steer, view)
-                            .await?;
+                        Box::pin(self.submit_prompt(&text, SubmitBehavior::Steer, view)).await?;
                     }
                 }
                 crate::editor::EditorEvent::ClipboardWrite(text) => {

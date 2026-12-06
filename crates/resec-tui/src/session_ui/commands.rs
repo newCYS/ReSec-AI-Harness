@@ -115,7 +115,7 @@ impl SessionUi {
         match command.execution {
             SlashCommandExecution::Session => self.send_prompt(text, behavior, view),
             SlashCommandExecution::Client => {
-                self.dispatch_client_command(&resolved, text, view).await
+                Box::pin(self.dispatch_client_command(&resolved, text, view)).await
             }
         }
     }
@@ -151,7 +151,7 @@ impl SessionUi {
                 self.note("Usage: /clear", view);
             }
             "new" => {
-                self.start_new_session(view).await?;
+                Box::pin(self.start_new_session(view)).await?;
             }
             // `/quit` detaches and exits (the session keeps running in the daemon).
             "quit" => {
@@ -185,7 +185,7 @@ impl SessionUi {
                     self.error_row("Usage: /model (Tab filters the picker)", view);
                     return Ok(());
                 }
-                self.open_model_picker(view, "").await?;
+                Box::pin(self.open_model_picker(view, "")).await?;
                 self.track_menu_opened("model", "command");
                 self.track_feature_outcome("model", "initiated", None);
             }
@@ -298,7 +298,7 @@ impl SessionUi {
             "tree" => {
                 if resolved.args.is_empty() {
                     self.track_feature_outcome("tree", "initiated", None);
-                    self.open_tree_selector(view, None).await?;
+                    Box::pin(self.open_tree_selector(view, None)).await?;
                 } else {
                     self.note("Usage: /tree", view);
                 }
@@ -306,7 +306,7 @@ impl SessionUi {
             "fork" => {
                 if resolved.args.is_empty() {
                     self.track_feature_outcome("fork", "initiated", None);
-                    self.open_fork_selector(view).await?;
+                    Box::pin(self.open_fork_selector(view)).await?;
                 } else {
                     self.note("Usage: /fork", view);
                 }
@@ -314,14 +314,14 @@ impl SessionUi {
             "clone" => {
                 if resolved.args.is_empty() {
                     self.track_feature_outcome("clone", "initiated", None);
-                    self.handle_clone_command(view).await?;
+                    Box::pin(self.handle_clone_command(view)).await?;
                 } else {
                     self.note("Usage: /clone", view);
                 }
             }
             "copy" => {
                 if resolved.args.is_empty() {
-                    self.handle_copy_command(view).await?;
+                    Box::pin(self.handle_copy_command(view)).await?;
                 } else {
                     view.editor
                         .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
@@ -332,8 +332,7 @@ impl SessionUi {
             // stays unported).
             "login" => {
                 if resolved.args.is_empty() {
-                    self.open_provider_auth(AuthSelectorKind::Login, view)
-                        .await?;
+                    Box::pin(self.open_provider_auth(AuthSelectorKind::Login, view)).await?;
                     self.track_feature_outcome("login", "initiated", None);
                 } else {
                     view.editor
@@ -343,8 +342,7 @@ impl SessionUi {
             }
             "logout" => {
                 if resolved.args.is_empty() {
-                    self.open_provider_auth(AuthSelectorKind::Logout, view)
-                        .await?;
+                    Box::pin(self.open_provider_auth(AuthSelectorKind::Logout, view)).await?;
                     self.track_feature_outcome("logout", "initiated", None);
                 } else {
                     view.editor
@@ -594,11 +592,11 @@ impl SessionUi {
             }
             // The auth flows run in the client process; other management subcommands
             // surface through the `mcp` CLI command instead of the TUI.
-            "mcp" => self.handle_mcp_command(resolved, view).await?,
+            "mcp" => Box::pin(self.handle_mcp_command(resolved, view)).await?,
             // `/plugins [search]` opens the `/mcp` view (this client folds the
             // catalog into it); an argument prefills its search field.
             "plugins" => {
-                self.open_mcp_view("/plugins", view, "").await?;
+                Box::pin(self.open_mcp_view("/plugins", view, "")).await?;
                 let search = resolved.args.trim();
                 if !search.is_empty() {
                     if let Some(mcp) = view.mcp_view.as_mut() {
@@ -609,12 +607,12 @@ impl SessionUi {
             // An explicit `.jsonl` path exports the current branch; anything else
             // exports HTML.
             "export" => {
-                self.handle_export_command(resolved, view).await?;
+                Box::pin(self.handle_export_command(resolved, view)).await?;
             }
             // The session exports to a temp file and uploads as a secret gist.
             "share" => {
                 if resolved.args.is_empty() {
-                    self.handle_share_command(view).await?;
+                    Box::pin(self.handle_share_command(view)).await?;
                 } else {
                     view.editor
                         .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
@@ -797,7 +795,7 @@ impl SessionUi {
                     self.error_row("Usage: /settings", view);
                     return Ok(());
                 }
-                self.open_settings_menu(view).await;
+                Box::pin(self.open_settings_menu(view)).await;
             }
             // Start a side question without touching the transcript; the pane stays
             // open for follow-ups until esc returns to the main thread.

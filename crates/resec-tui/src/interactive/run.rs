@@ -97,7 +97,7 @@ async fn run_interactive_route(
     // CALLER had up.
     let surface_mounted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mounted = std::sync::Arc::clone(&surface_mounted);
-    match run_interactive_surface(options, ui, route, mounted).await {
+    match Box::pin(run_interactive_surface(options, ui, route, mounted)).await {
         Ok(outcome) => Ok(outcome),
         Err(error) => {
             // The adopting surface owns the release even when it fails before mounting; a
@@ -984,7 +984,7 @@ async fn run_interactive_surface(
                 match input {
                     UiInput::Key(key) => {
                         session.stop_selection_auto_scroll();
-                        match session.handle_key(key, &mut view, &mut running).await {
+                        match Box::pin(session.handle_key(key, &mut view, &mut running)).await {
                             Ok(()) => {}
                             // A daemon refusal or a connection failure on this key's request
                             // surfaces an error row and keeps the loop running with the editor
