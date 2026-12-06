@@ -158,7 +158,7 @@ set -eu
 # vars.R2_PUBLIC_BASE_URL, and to <base>/install-beta.sh with the channel
 # default set to beta — the repo-file default IS the official domain, so
 # the raw repo copy installs out of the box too.
-DOWNLOAD_BASE_URL_DEFAULT="https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev"
+DOWNLOAD_BASE_URL_DEFAULT="https://github.com/newCYS/ReSec-AI-Harness/releases/latest/download"
 RELEASE_CHANNEL_DEFAULT="stable"
 BASE_URL="${RESEC_DOWNLOAD_BASE_URL:-$DOWNLOAD_BASE_URL_DEFAULT}"
 CHANNEL="${RESEC_RELEASE_CHANNEL:-$RELEASE_CHANNEL_DEFAULT}"
@@ -424,7 +424,7 @@ function compose(   n, line, label, detail, ppath, total, got, cmd, filled, bar,
   line = ""
   if ((getline line < brandf) < 0) line = ""
   close(brandf)
-  R[n++] = " " TX "Installing " BOLD "PRIME" RESET TX ITAL " Agent" RESET (line == "" ? "" : "  " DIM line RESET)
+  R[n++] = " " TX "Installing " BOLD "ReSec" RESET TX ITAL " AI" RESET (line == "" ? "" : "  " DIM line RESET)
   R[n++] = ""
   while ((getline line < logf) > 0) R[n++] = line
   close(logf)
@@ -589,7 +589,7 @@ title() {
   if [ -n "$ui_pid" ]; then
     printf '%s\n' "$1" > "$ui_brand"
   else
-    printf ' %sInstalling PRIME Agent%s  %s%s%s\n\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$1" "$C_RESET" >&2
+    printf ' %sInstalling ReSec AI%s  %s%s%s\n\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$1" "$C_RESET" >&2
   fi
 }
 # step_start <label>: the step is running (the spinner row on a terminal;

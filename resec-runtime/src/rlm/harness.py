@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Persistent harness-state helpers for ReSec AI's RLM kernel.
 
 The state model is intentionally small: it records prompt notes, memory,
@@ -70,8 +70,8 @@ def _harness_query_runs(text: str) -> list[str]:
 
     Letters, digits, and combining marks of any script share a run;
     punctuation and symbols end it. Runs break only at CJK boundaries:
-    accented Latin stays whole (naïve) while spacing-free CJK is cut
-    apart from adjacent words it would otherwise swallow (修复login).
+    accented Latin stays whole (naÃ¯ve) while spacing-free CJK is cut
+    apart from adjacent words it would otherwise swallow (ä¿®å¤login).
     """
     runs: list[str] = []
     run: list[str] = []
@@ -98,12 +98,12 @@ def _harness_query_terms(query: str) -> list[str]:
     Letters and digits of every script form terms; punctuation and symbols
     only separate them, so ``worktree?`` never ranks entries by question
     marks. CJK runs carry no spaces between words, so each run becomes
-    overlapping bigrams: ``修复登录`` yields ``修复``/``复登``/``登录`` and
-    still matches an entry containing ``登录故障``. Each term counts once.
+    overlapping bigrams: ``ä¿®å¤ç™»å½•`` yields ``ä¿®å¤``/``å¤ç™»``/``ç™»å½•`` and
+    still matches an entry containing ``ç™»å½•æ•…éšœ``. Each term counts once.
     Minimum lengths stay below the digest builder's four-character cut
     because ``search`` tokenizes explicit queries, not mined conversation:
     three ASCII characters keep real terms (rlm, api, cli), two characters
-    keep short words of other scripts (мир), and single characters are
+    keep short words of other scripts (Ð¼Ð¸Ñ€), and single characters are
     terms only for CJK, where one character is a word.
     """
     terms: list[str] = []

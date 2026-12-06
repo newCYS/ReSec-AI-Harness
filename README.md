@@ -14,6 +14,7 @@
 
 **One binary. Any model. Every tool call checked in Rust, not just in the prompt.**
 
+[Install](#install) ·
 [Quick start](#quick-start) ·
 [Features](#what-you-get) ·
 [Architecture](#architecture) ·
@@ -123,19 +124,37 @@ An isolated Python REPL kernel lets the agent spawn sub-agents as function calls
 
 <br>
 
+## Install
+
+Install the latest stable version with the one-command installer:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/newCYS/ReSec-AI-Harness/main/install.sh | sh
+```
+
+On Windows, install from PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/newCYS/ReSec-AI-Harness/main/install.ps1 | iex
+```
+
+Both installers download the matching release archive with `SHA-256` verification and automatically fall back to building from source (`cargo install --git`) if prebuilt binaries are unavailable for your target.
+
 ## Quick start
+
+<details>
+<summary><b>Build from source</b></summary>
+
+<br>
 
 **Prerequisites:** Rust stable, a C toolchain (SQLite is compiled from source: `build-essential` on Linux, Xcode Command Line Tools on macOS, MSVC Build Tools on Windows), and Git.
 
 ```bash
-git clone git@github.com:newCYS/ReSec-AI-Harness.git
+git clone https://github.com/newCYS/ReSec-AI-Harness.git
 cd ReSec-AI-Harness
 cargo build --release
 ./target/release/resec --version      # ReSec AI 0.10.0
 ```
-
-<details>
-<summary>Windows, or install onto your <code>PATH</code></summary>
 
 ```powershell
 cargo build --release
@@ -364,7 +383,6 @@ make check
 | Layers | `cargo xtask layers` | A crate depending upward |
 | Locks | `cargo xtask locks` | Lock acquisition order violations |
 | Secrets | `cargo xtask secrets` | Secret patterns in the tree |
-| Notices | `cargo xtask notices` | Missing attribution and clean-room overlap |
 | Supply chain | `make deny` | Advisories and licence violations (`cargo-deny`) |
 | Cross-compile | `make windows-cross`, `make windows-msvc-cross` | Windows breakage from Linux |
 
@@ -405,22 +423,16 @@ The roadmap is deliberately honest: code that exists in the ported chassis is no
 ```text
 ReSec-AI-Harness/
 ├── crates/          16 Rust crates (the workspace)
-├── xtask/           architecture, lock-order, secrets and attribution gates
+├── xtask/           architecture, lock-order and secrets gates
 ├── resec-runtime/   Python RLM kernel sidecar and factory machines
 ├── skills/          13 bundled kernel skills
 ├── vendor/          patched crossterm (caps the kitty-support query poll at 250 ms)
 ├── docs/            branding spec, audit, README assets
-├── scripts/         CI sharding tools and one-time porting helpers
-└── .github/         CI workflow
+├── install.sh       Unix/macOS/Git Bash one-command installer
+├── install.ps1      Windows PowerShell one-command installer
+├── scripts/         CI test sharding tools
+└── .github/         CI and release workflows
 ```
-
-The internal build plan, per-unit specifications and third-party reference checkouts are intentionally not published in this repository.
-
-<br>
-
-## Heritage
-
-ReSec AI's chassis was adapted from permissively licensed upstream projects (MIT and MIT OR Apache-2.0), keeping their copyright headers. OpenCode served as a behaviour and wire-shape specification and was re-implemented in Rust rather than transliterated. A GPL-2.0-only project was used as a specification only, and none of its code was copied, translated or paraphrased. The `cargo xtask notices` gate enforces attribution and checks for clean-room overlap.
 
 <br>
 

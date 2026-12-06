@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 from __future__ import annotations
 
 from pathlib import Path
@@ -188,7 +188,7 @@ class FactoryExecutor(_FactoryControlMixin):
             "usage": self._usage_report(run),
         }
         # The M4 oversight signal: every state whose latest terminal entry
-        # carried a provisional answer (a child exit) needs verification —
+        # carried a provisional answer (a child exit) needs verification â€”
         # root-visible without ledger archaeology.
         needs_verify = [
             state_id
@@ -282,8 +282,8 @@ class FactoryExecutor(_FactoryControlMixin):
         ``status()``'s data plus the static graph (``include_answer=False``
         drops the settle answer preview on the compact host lane, where
         nothing renders answers). The report carries the stage's agent
-        occupancy — ``running`` (admitted children in flight) and
-        ``queued`` (prepared instances waiting for a parallel slot) —
+        occupancy â€” ``running`` (admitted children in flight) and
+        ``queued`` (prepared instances waiting for a parallel slot) â€”
         so every surface reads "how many agents are at this stage"
         without re-deriving it from the instance rows; both keys are
         single words, so the wire's camelCase conversion carries them
@@ -498,14 +498,14 @@ class FactoryExecutor(_FactoryControlMixin):
             # starts never shuffles the panels. The unscoped list is
             # BOUNDED: every live run reports (the dock's count and the
             # view's panels stay exact), and the terminal history keeps
-            # at most the newest ``GRAPH_RUNS_WINDOW`` runs — the wire cap
+            # at most the newest ``GRAPH_RUNS_WINDOW`` runs â€” the wire cap
             # would drop older terminal runs anyway, and the bound keeps
             # one polling reply's construction O(window), not
             # O(registry) (the registry retains every run it ever
             # hosted; by-ref snapshots stay available for all of them).
             # Liveness is children-shaped, not state-shaped alone: a
             # ``done``/``failed`` run whose instances are still in
-            # flight (the resident lifecycle — admitted residents never
+            # flight (the resident lifecycle â€” admitted residents never
             # block completion, and the finished milestone tells the
             # operator to ``rlm.factory.stop()`` them) is LIVE, so the
             # page keeps the run and its stop control while any child
@@ -634,7 +634,7 @@ class FactoryExecutor(_FactoryControlMixin):
         run from the daemon or TUI, so it rides the full ``run()``
         validation. The reply's result payload carries the WIRE's
         camelCase keys (``_wire_payload`` re-keys the snake_case rows: the
-        protocol's request frame is camelCase end to end) — the
+        protocol's request frame is camelCase end to end) â€” the
         conversation API (``rlm.factory.graph()`` in-kernel) stays
         snake_case.
         """

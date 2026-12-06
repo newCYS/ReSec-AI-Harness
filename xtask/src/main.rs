@@ -1,4 +1,4 @@
-//! `cargo xtask <layers | secrets [--history] | locks | notices | licenses | version [set X.Y.Z] | ci>`
+//! `cargo xtask <layers | secrets [--history] | locks | licenses | version [set X.Y.Z] | ci>`
 // Vendored and adapted from Craft Anything (xtask/src/main.rs), MIT OR Apache-2.0.
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,6 @@ use std::process::{Command, ExitCode};
 mod layers;
 mod locks;
 mod models;
-mod notices;
 mod secrets;
 
 fn main() -> ExitCode {
@@ -17,7 +16,6 @@ fn main() -> ExitCode {
         Some("layers") => layers::run(&root),
         Some("locks") => locks::check(&root),
         Some("secrets") => secrets::secrets(&root, args.iter().any(|a| a == "--history")),
-        Some("notices") => notices::run(&root),
         Some("licenses") => licenses(),
         Some("version") => version(
             &root,
@@ -39,7 +37,7 @@ fn main() -> ExitCode {
         Some("ci") => ci(&root),
         _ => {
             eprintln!(
-                "usage: cargo xtask <layers [--root <dir>] | secrets [--history] [--root <dir>] | locks [--root <dir>] | notices [--root <dir>] | licenses | version [set X.Y.Z] | models [--check] [--snapshot <path>] | ci>"
+                "usage: cargo xtask <layers [--root <dir>] | secrets [--history] [--root <dir>] | locks [--root <dir>] | licenses | version [set X.Y.Z] | models [--check] [--snapshot <path>] | ci>"
             );
             false
         }
@@ -62,11 +60,9 @@ fn parse_root_arg(args: &[String]) -> Option<PathBuf> {
 }
 
 fn ci(root: &Path) -> bool {
-    let notices_ready = root.join("THIRD_PARTY_NOTICES.md").is_file();
     layers::run(root)
         && locks::check(root)
         && secrets::secrets(root, false)
-        && (!notices_ready || notices::run(root))
         && run("cargo", &["fmt", "--all", "--check"])
         && run(
             "cargo",

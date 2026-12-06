@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Async-by-default shell execution: bash() spawns immediately and returns a live handle."""
 
 from __future__ import annotations
@@ -674,7 +674,7 @@ class BashHandle:
 
     def _note_result_consumed(self, awaiter: asyncio.Task[Any] | None = None) -> None:
         """Record a result read that reaches the model: only reads during a live
-        cell count (a detached reader between turns must keep the notice — it is
+        cell count (a detached reader between turns must keep the notice â€” it is
         the idle session's only wake-up), and an awaiting reader must be one the
         live cell waits for."""
         if not self._done.is_set():

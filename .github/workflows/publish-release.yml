@@ -1,0 +1,169 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.10.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin_name: resec
+            needs_target_add: false
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bin_name: resec
+            needs_target_add: false
+          - platform: darwin-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bin_name: resec
+            needs_target_add: false
+          - platform: darwin-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bin_name: resec
+            needs_target_add: true
+          - platform: win32-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: resec.exe
+            needs_target_add: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.needs_target_add && matrix.target || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.platform }}
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v ]]; then
+            TAG="v$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binary (Unix)
+        if: matrix.platform != 'win32-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "${{ matrix.target }}" -p resec-cli --bin resec
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist/${{ matrix.bin_name }}"
+          tar -C dist -czf "dist/resec-${{ steps.ver.outputs.version }}-${{ matrix.platform }}.tar.gz" "${{ matrix.bin_name }}"
+
+      - name: Build release binary (Windows static CRT)
+        if: matrix.platform == 'win32-x64'
+        shell: pwsh
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          cargo build --release --locked --target "${{ matrix.target }}" -p resec-cli --bin resec
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $bin = "target\${{ matrix.target }}\release\resec.exe"
+          Copy-Item $bin "dist\resec.exe"
+          Compress-Archive -Path "dist\resec.exe" -DestinationPath "dist\resec-${{ steps.ver.outputs.version }}-win32-x64.zip" -Force
+          tar -C dist -czf "dist/resec-${{ steps.ver.outputs.version }}-win32-x64.tar.gz" resec.exe
+          & dist\resec.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+
+      - name: Prepare checksums, manifest, and installer scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v ]]; then
+            TAG="v$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          fi
+          VERSION="${TAG#v}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          cp install.sh assets/install.sh
+          cp install.ps1 assets/install.ps1
+          (
+            cd assets
+            sha256sum *.tar.gz *.zip > SHA256SUMS
+          )
+          python3 - "$VERSION" <<'PY'
+          import hashlib, json, pathlib, sys
+          version = sys.argv[1]
+          assets = pathlib.Path("assets")
+          rows = []
+          for plat in ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"]:
+              name = f"resec-{version}-{plat}.tar.gz"
+              p = assets / name
+              if p.is_file():
+                  digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                  rows.append({"platform": plat, "file": name, "sha256": digest})
+          (assets / "latest.json").write_text(
+              json.dumps({"version": version, "binaries_v2": rows}, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Upload GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" assets/* --title "ReSec AI $RELEASE_TAG" --generate-notes
+          fi

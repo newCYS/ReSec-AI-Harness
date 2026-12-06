@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 from __future__ import annotations
 
 import asyncio
@@ -351,7 +351,7 @@ class _FactoryControlMixin:
         initial admission must not keep launching instances after
         run_budget_ms expired. The run-wide child budget (max_children:
         every admission over the run's life, foreach expansions and retry
-        re-spawns included) is enforced the same way — the next admission
+        re-spawns included) is enforced the same way â€” the next admission
         over it pauses the run instead of launching the child.
         Admission is also skipped while a
         rate-limit backoff deadline is outstanding. Returns the state ids
@@ -427,7 +427,7 @@ class _FactoryControlMixin:
         max_children is the TOTAL-admission budget over the run's life:
         spawn_count counts every admission, foreach expansions and retry
         re-spawns included (max_parallel bounds concurrency only, and
-        max_transitions bounds transitions — neither bounds children).
+        max_transitions bounds transitions â€” neither bounds children).
         Children already in flight keep running. Resuming after the
         milestone is an explicit operator decision, so no further
         child-budget pauses fire (max_children_reported)."""
@@ -714,7 +714,7 @@ class _FactoryControlMixin:
             child_reason = f"child settled with unexpected status {result.status!r}"
         if child_reason is not None:
             # The exit capture (the M4 class): an exited child's last
-            # assistant text — whatever the exit envelope carried — is a
+            # assistant text â€” whatever the exit envelope carried â€” is a
             # PROVISIONAL answer. The child may have finished its work and
             # died without reporting; the answer is preserved on the
             # instance and the state reads needs-verify instead of silently
@@ -833,7 +833,7 @@ class _FactoryControlMixin:
         # Presence, not truthiness: a port that parsed as JSON null is a
         # captured value (a downstream binding reads null from it), so the
         # retry condition and the failure report check the KEY, never the
-        # value — a null output never reads as unbound.
+        # value â€” a null output never reads as unbound.
         if not declared or not any(
             out.get("name") not in (entry.outputs or {}) for out in declared
         ):

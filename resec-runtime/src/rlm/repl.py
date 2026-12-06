@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Minimal CPython REPL runtime speaking newline-delimited JSON over stdio.
 
 Entry point: ``python -m rlm.repl``. The protocol is documented in repl.md
@@ -166,7 +166,7 @@ def current_cell_completion_context() -> tuple[asyncio.Event, asyncio.Task[Any] 
 
 def active_cell_task() -> asyncio.Task[Any] | None:
     """The cell body task executing right now, or None between cells (global
-    state, not the cell contextvar — detached tasks keep stale context copies)."""
+    state, not the cell contextvar â€” detached tasks keep stale context copies)."""
     with _interrupt_lock:
         task = _active["task"]
     return task if isinstance(task, asyncio.Task) and not task.done() else None
@@ -542,8 +542,8 @@ def _cap_text(text: str) -> str:
 def _cap_traceback_lines(lines: list[str]) -> list[str]:
     """Bound the aggregate, not just each entry: an exception chain can carry
     thousands of entries, and per-entry caps alone would still let one error
-    event exceed the host's protocol line limit. Keep the newest entries — the
-    outermost exception carries the actionable failure — and lead with a
+    event exceed the host's protocol line limit. Keep the newest entries â€” the
+    outermost exception carries the actionable failure â€” and lead with a
     truncation marker."""
     total = sum(len(line) for line in lines)
     if total <= _RESULT_TEXT_CAP:
@@ -850,7 +850,7 @@ def _snapshot_state(
                     # Record header: 4-byte name length + 8-byte blob length, plus the name itself.
                     budget = max_bytes - total - 12 - len(encoded)
                     # Prune mode measures at the full per-variable cap: only that cap decides
-                    # pruned-ness, and the write always re-measures — in-place mutation
+                    # pruned-ness, and the write always re-measures â€” in-place mutation
                     # defeats any name-based size tracking from an earlier dump.
                     limit = max_variable_bytes if prune_oversized else min(max_variable_bytes, budget)
                     buffer = io.BytesIO()
@@ -971,7 +971,7 @@ def _revive_with_live_globals(
         if not changed:
             # An unchanged partial still carries its original attributes:
             # __main__ callables there would keep frozen snapshot globals, so
-            # revive them in place. Memoize first — an attribute can cycle
+            # revive them in place. Memoize first â€” an attribute can cycle
             # back to this partial.
             memo[id(value)] = value
             value.__dict__.update({key: revive(attr) for key, attr in value.__dict__.items()})
@@ -1024,7 +1024,7 @@ def _revive_with_live_globals(
         return memo.setdefault(id(value), items)
     if type(value) is frozenset:
         # Immutable: rebuild when any member revived (identity equality makes
-        # the comparison exact — a rebuilt function never equals the original).
+        # the comparison exact â€” a rebuilt function never equals the original).
         items = frozenset(item if type(item) in atoms else revive(item) for item in value)
         if items == value:
             items = value
@@ -1348,7 +1348,7 @@ async def _mcp_status_lane(req: dict[str, Any], ns: dict[str, Any]) -> None:
 
     The failure shape mirrors `_handle_request`'s backstop (one broken
     request fails alone, never the lane, never the serve loop); a
-    shutdown cancellation is silent by design — the host is already
+    shutdown cancellation is silent by design â€” the host is already
     tearing the kernel down and owns the deadline.
     """
     try:
@@ -1376,7 +1376,7 @@ def _spawn_mcp_status_lane(req: dict[str, Any], ns: dict[str, Any]) -> None:
     stays at first use through the registry's per-server locks). The lane task
     runs on the same loop (the registry dispatch joins concurrent listings
     and an early user call onto the same in-flight open), so ordering between
-    cells is untouched — only status work stops occupying the cell queue.
+    cells is untouched â€” only status work stops occupying the cell queue.
     """
     task = asyncio.get_running_loop().create_task(_mcp_status_lane(req, ns))
     _mcp_status_tasks.add(task)

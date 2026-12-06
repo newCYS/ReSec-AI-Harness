@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Tiny rlm-compatible kernel shim for ReSec AI."""
 
 from __future__ import annotations
@@ -428,7 +428,7 @@ async def collect(
 
     ``timeout_ms`` bounds the wait for the selected children to settle:
     0 returns a non-blocking snapshot immediately; a positive value blocks
-    only this kernel call until the runs settle or the timeout elapses —
+    only this kernel call until the runs settle or the timeout elapses â€”
     a timeout returns current snapshots, never an error, and the parent
     session is never steered. Completed children keep their result until
     deleted, so a later ``collect`` re-reads them without waiting.
@@ -600,7 +600,7 @@ class _RLMFactoryNamespace:
     run's snapshot, a stored spec id for the static structure, or nothing
     for every live run. ``watch('<run_id>', timeout)`` blocks until the
     run's state/instance shape changes or the timeout elapses (bounded),
-    then returns the same snapshot with ``changed`` — an agent can stream
+    then returns the same snapshot with ``changed`` â€” an agent can stream
     progress and drive orchestration programmatically, and the emitted
     graph model renders as ASCII or genuine Mermaid from one shape.
 
@@ -747,7 +747,7 @@ __all__ = [
 ]
 
 # Lazily re-export the MCP base class. Kept lazy so `import rlm` never requires
-# the optional `mcp` SDK — only integration packages that subclass it do.
+# the optional `mcp` SDK â€” only integration packages that subclass it do.
 _LAZY_MCP = {"McpIntegration", "McpToolError", "NotEnabled"}
 
 

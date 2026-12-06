@@ -220,7 +220,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     .description(
         "Move from the TypeScript version to the Rust port in one step: `resec update` \
          fetches the update channel's installer (stable: \
-         https://app.primeintellect.ai/resec/install.sh; nightly: install-beta.sh from the \
+         https://raw.githubusercontent.com/newCYS/ReSec-AI-Harness/main/install.sh; nightly: install-beta.sh from the \
          release download base — never a GitHub raw or workflow URL) and runs it, which \
          uninstalls the TypeScript version and installs the latest Rust build; your sessions and \
          configuration (~/.resec) are never touched. Restart resec after the update \

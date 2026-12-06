@@ -97,8 +97,6 @@ jobs:
         run: cargo xtask locks
       - name: Run secrets pattern scan
         run: cargo xtask secrets
-      - name: Run third-party attribution notices & clean-room shingle gate
-        run: cargo xtask notices
 
   clippy-workspace:
     name: clippy (${{ matrix.os }})

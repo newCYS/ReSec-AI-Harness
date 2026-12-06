@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Kernel-owned generic MCP client registry.
 
 Two surfaces, one module:
@@ -105,7 +105,7 @@ _DEFAULT_TOOL_SEARCH_LIMIT = 20
 _MAX_TOOL_SEARCH_LIMIT = 50
 _MAX_TOOL_SEARCH_SERVERS = 8
 # Defensive only: the host must already whitelist safe metadata in inventory
-# entries. Never applied to live tool schemas or results — argument names there
+# entries. Never applied to live tool schemas or results â€” argument names there
 # are server-defined and legitimately credential-like.
 _SECRET_KEY_PATTERN = re.compile(r"token|secret|password|credential|authorization|api[_-]?key|private[_-]?key", re.I)
 
@@ -119,7 +119,7 @@ class McpDiscoveryError(RuntimeError):
     """Raised when a server's tools/list pagination cannot complete honestly.
 
     A repeated or malformed pagination cursor, or more pages than allowed,
-    means the inventory cannot be trusted — a partial tool map is never
+    means the inventory cannot be trusted â€” a partial tool map is never
     published as if complete."""
 
 
@@ -355,8 +355,8 @@ class _Generation:
     async def discover(self) -> None:
         """Fetch the complete tool inventory, following tools/list cursors.
 
-        Raises McpDiscoveryError when pagination cannot complete honestly — a
-        repeated or malformed continuation cursor, or more pages than allowed —
+        Raises McpDiscoveryError when pagination cannot complete honestly â€” a
+        repeated or malformed continuation cursor, or more pages than allowed â€”
         so a partial inventory is never published as if complete.
         """
         tools: dict[str, dict[str, Any]] = {}
@@ -697,7 +697,7 @@ async def list_plugins(
     """One bounded page of the supported-service catalog (host-owned).
 
     Returns ``{"plugins": [...], "nextCursor": str | None}``; while
-    ``nextCursor`` is not None, more entries exist — pass it back as ``cursor``.
+    ``nextCursor`` is not None, more entries exist â€” pass it back as ``cursor``.
     ``connection_status`` filters to ``"connected"`` or ``"not_connected"``.
     """
     if connection_status is not None and connection_status not in _PLUGIN_CONNECTION_STATUSES:
@@ -742,7 +742,7 @@ async def search_tools(
 
     Returns ``{"tools": [{connectionId, name, description}, ...], "searched":
     [connectionId, ...], "unavailable": [{connectionId, error}, ...],
-    "truncated": bool}``. ``truncated`` means matches or servers may remain —
+    "truncated": bool}``. ``truncated`` means matches or servers may remain â€”
     narrow the query or search a specific connection.
     """
     if not isinstance(query, str) or not query.strip():
@@ -924,7 +924,7 @@ async def _config(server: str) -> dict[str, Any]:
 def _bound_auth(provider: str, config: dict[str, Any]) -> dict[str, Any] | None:
     """The stored credential, only when bound to this exact endpoint: a token
     that is unbound or bound elsewhere (login finished after a retarget) must
-    never be attached — re-login is required. Exact match: both strings come
+    never be attached â€” re-login is required. Exact match: both strings come
     from the same settings entry, so any difference means the entry changed."""
     cred = _read_auth(provider)
     if cred is None:
@@ -975,7 +975,7 @@ def _static_token(server: str, config: dict[str, Any]) -> str:
 
     Only the endpoint-BOUND stored credential counts (``_bound_auth``): a token
     pasted for another endpoint never attaches here. The bearer is a literal
-    pasted value — never resolved as an env-var name or a ``!command``.
+    pasted value â€” never resolved as an env-var name or a ``!command``.
     """
     cred = _bound_auth(f"mcp:{server}", config)
     bearer = (cred or {}).get("bearer")

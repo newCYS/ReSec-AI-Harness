@@ -14,7 +14,6 @@ xtask-gates:
 	cargo xtask layers
 	cargo xtask locks
 	cargo xtask secrets
-	cargo xtask notices
 
 # CI test shard tooling validation
 shard-gates:

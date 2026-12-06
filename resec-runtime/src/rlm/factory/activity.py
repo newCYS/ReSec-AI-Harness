@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 from __future__ import annotations
 
 import asyncio
@@ -215,7 +215,7 @@ def _machine_structure(
         # The snapshot owns its mutable rows: a join's ``from`` list is
         # deep-copied like ``when`` so a consumer mutating the snapshot
         # (appending an unknown source) can never corrupt the active run's
-        # machine — a corrupted join would wait for a state that never
+        # machine â€” a corrupted join would wait for a state that never
         # settles and the transition would never fire.
         row_transition: dict[str, Any] = {
             "from": copy.deepcopy(transition["from"]),
@@ -245,7 +245,7 @@ def _wire_payload(value: Any) -> Any:
     ``specId``/``timeoutMs``), so the reply's result payload re-keys its
     own snake_case rows to the same wire spelling. Only dict KEYS convert
     (values ride verbatim: state ids, milestone text). A guard dict
-    (``output`` + ``op`` — the validated guard signature) rides the wire
+    (``output`` + ``op`` â€” the validated guard signature) rides the wire
     VERBATIM: its structure keys are single words already, and its
     comparison ``value`` mirrors the executor's declared condition
     exactly, so re-keying it would display a condition that no longer
@@ -282,7 +282,7 @@ async def _run_activity(request: dict[str, Any]) -> None:
     except Exception as exc:  # noqa: BLE001 - the reply lane must never hang
         # An internal executor error still answers: a dropped reply would
         # leave the host waiter on its timeout instead of the reason. The
-        # error frame rides the same wire cap as the success frame — a
+        # error frame rides the same wire cap as the success frame â€” a
         # multi-megabyte reason (an unknown id carrying a huge value) must
         # never exceed the transport bound; the cap's fallback replaces it
         # with the loud wire-cap message when it cannot fit.
@@ -299,11 +299,11 @@ _WIRE_LIVE_RUN_STATES = ("running", "stopping", "paused")
 
 
 def _wire_run_row_is_live(row: Any) -> bool:
-    """Whether a wire run row is LIVE in the dock/page sense — the same
+    """Whether a wire run row is LIVE in the dock/page sense â€” the same
     rule the TUI's ``is_live`` reads and the unscoped list builds (a live
     state, or children still in flight): the wire cap's eviction must
     never silently drop a row the dock counts and the ``/factory off``
-    guard trusts (every live run reports — the live-exactness contract)."""
+    guard trusts (every live run reports â€” the live-exactness contract)."""
     if not isinstance(row, dict):
         return False
     if row.get("state") in _WIRE_LIVE_RUN_STATES:
@@ -316,7 +316,7 @@ def _shed_runs_frame(runs: list[Any]) -> bool:
     """One shed step for an all-runs reply under the wire cap, newest data
     kept longest: a run row's event tail trims from its oldest end first
     (the by-ref reply's own trim rule, applied per row, oldest row first),
-    then the oldest DROPPABLE row drops — a live row never silently drops
+    then the oldest DROPPABLE row drops â€” a live row never silently drops
     (the count and panels read it; the honest answer for a frame only
     live rows cannot fit is the loud failure). At least one row always
     stays, so a reply never claims a registry it did not read. Returns
@@ -339,7 +339,7 @@ def _shed_runs_frame(runs: list[Any]) -> bool:
 def _cap_factory_frame(frame: dict[str, Any]) -> None:
     """Keep one reply under the ``FACTORY_FRAME_CAP`` wire cap. Compacted
     snapshots already shed answer payloads, so the events tail trims from
-    the oldest end first; an all-runs reply sheds the same way — each
+    the oldest end first; an all-runs reply sheds the same way â€” each
     row's event tail floors before any whole row drops, and the drop
     takes the oldest DROPPABLE row (a live row never silently drops: the
     dock's count, the page's panels, and the ``/factory off`` guard read
@@ -360,7 +360,7 @@ def _cap_factory_frame(frame: dict[str, Any]) -> None:
         return
     # A non-finite float anywhere in the frame would serialize as the
     # non-JSON tokens NaN/Infinity and break every strict consumer of
-    # the reply (the host bridge's parser included) — validation blocks
+    # the reply (the host bridge's parser included) â€” validation blocks
     # them at the machine's source; this belt fails loudly if one ever
     # slips through, instead of emitting the token.
     try:

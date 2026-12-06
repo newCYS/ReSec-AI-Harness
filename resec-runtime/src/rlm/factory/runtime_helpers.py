@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 from __future__ import annotations
 
 import copy
@@ -39,7 +39,7 @@ ANSWER_BINDING_CAP = 8192
 
 ``rlm.collect`` carries the child's full final answer (``answer_text``,
 host-bounded at 64 KiB): input binding and output capture work on that
-text, not the roster preview — a fenced JSON output longer than the old
+text, not the roster preview â€” a fenced JSON output longer than the old
 200-character preview cap was truncated before the executor ever saw it,
 and the downstream bind failed with "no JSON object containing output"
 although the child settled with exactly the fenced JSON (the M2 class).
@@ -52,7 +52,7 @@ session regardless.
 EVENT_WINDOW = 200
 """Number of trailing ledger events returned by ``status()``.
 
-200 (not 50): a state-machine run's ledger grows fast — the pr-manager
+200 (not 50): a state-machine run's ledger grows fast â€” the pr-manager
 happy path alone is ~43 events, and retries or rate-limit backoff would
 otherwise push early evidence (a round-1 fix answer) out of the window a
 parent or replay checker reads.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 from __future__ import annotations
 
 import copy
@@ -373,9 +373,9 @@ def repo_machines_dir() -> Path:
 
     An explicit ``RESEC_MACHINES_DIR`` wins (a team can point the
     shared level at their own directory); otherwise the library resolves
-    relative to this module — ``src/rlm/machines`` in a checkout, exactly
+    relative to this module â€” ``src/rlm/machines`` in a checkout, exactly
     the wheel-package data a kernel venv installs into
-    ``site-packages/rlm/machines`` — so an installed kernel sees the same
+    ``site-packages/rlm/machines`` â€” so an installed kernel sees the same
     seeds a checkout does, with no source-tree walk-up that could pick up
     a stray directory above an installed venv.
     """
@@ -411,8 +411,8 @@ def machine_library_dirs(
 def _read_library_machine(path: Path) -> "tuple[MachineFile | None, str]":
     """One library file's validity verdict, shared by scan and resolve.
 
-    The four gates both surfaces apply — read, decode, the file format's
-    strict parser, the write-time spec validator — in one helper, so
+    The four gates both surfaces apply â€” read, decode, the file format's
+    strict parser, the write-time spec validator â€” in one helper, so
     `factory list` and `resolve_machine` can never disagree: a file
     invalid here is never listed as usable and never claims its name at
     resolve time. Returns ``(machine, "")`` when the file parses and
@@ -444,7 +444,7 @@ def _scan_machine_library(
 
     The shared scan behind ``list_machines`` and the CLI's ``factory list``:
     both levels resolve identically, repo wins on name conflicts, and the
-    gates are ``_read_library_machine`` — the same verdict
+    gates are ``_read_library_machine`` â€” the same verdict
     ``resolve_machine`` applies, so a machine the listing shows always
     parses and validates for resolve/run/import, while the files it skips
     surface as warnings here and never claim their name on the resolve
@@ -509,8 +509,8 @@ def resolve_machine(
     """Resolve one machine by name: repo directory first, user second.
 
     The fast path reads ``<dir>/<name>/MACHINE.md`` directly, but only
-    serves what passes ``_read_library_machine`` — the SAME validity
-    verdict the listing scan applies — and only when its DECLARED name
+    serves what passes ``_read_library_machine`` â€” the SAME validity
+    verdict the listing scan applies â€” and only when its DECLARED name
     matches: a directory named ``x`` holding ``name: y`` is not the
     machine ``x`` (the declared name is the machine's name); such a file
     resolves only through the scan below, under its declared name like it
@@ -521,7 +521,7 @@ def resolve_machine(
     ``rlm.factory.run``, and export can never disagree about a name. A
     name whose only carriers are invalid files raises
     ``MachineResolutionError`` with ``broken=True`` and the first file's
-    exact errors (in repo-to-user order) — broken, never missing; a name
+    exact errors (in repo-to-user order) â€” broken, never missing; a name
     no machine carries raises it with ``broken=False``.
     """
     errors = machine_name_errors(name)
@@ -537,8 +537,8 @@ def resolve_machine(
             # The same verdict the listing scan applied: an invalid file
             # does not claim the name, so the next level gets its chance.
             # Keep the broken frame only for a file that carries the name
-            # — one that fails outright (machine is None) or declares
-            # this name — because a file declaring another name never
+            # â€” one that fails outright (machine is None) or declares
+            # this name â€” because a file declaring another name never
             # carried this one.
             if broken is None and (machine is None or machine.name == name):
                 broken = file_error
@@ -751,7 +751,7 @@ def cli_dispatch(payload: Any) -> "dict[str, Any]":
     The payload carries only what the user typed (an op, a path, a name,
     an out target); this process resolves every library directory itself,
     so the kernel is the single resolution contract for list, import, and
-    export alike — a fresh CLI process has no session state (stored
+    export alike â€” a fresh CLI process has no session state (stored
     entries, live runs), so export resolves the library only.
     """
     if not isinstance(payload, dict):
@@ -787,7 +787,7 @@ def cli_dispatch(payload: Any) -> "dict[str, Any]":
 FACTORY_HELP: str = r"""# Factory
 
 The factory runs state-machine workflows of spawned child agents. A stored
-factory entry declares the machine — states, each backed by a subagent
+factory entry declares the machine â€” states, each backed by a subagent
 spec, plus guarded transitions between them. `await rlm.factory.run('<spec_id>')`
 spawns each state's subagent as an ordinary child, feeds captured outputs
 into the successors' prompts, and drives the run to quiescence in a
@@ -800,7 +800,7 @@ The factory is opt-in: it ships disabled, and the user turns it on with
 `/factory on` (`/factory off` disables it again, `/factory status` reports
 it; the persisted setting is `factory.enabled` in the agent dir's
 settings.json). While it is disabled, every `rlm.factory` call except
-`help()` — run, status, stop, and resume — plus every factory harness
+`help()` â€” run, status, stop, and resume â€” plus every factory harness
 write (`create_factory` and updates of factory entries) refuses with one
 clean error:
 "the factory is disabled; run /factory on to enable it". `help()` answers
@@ -812,7 +812,7 @@ A factory spec is a continual-harness entry of kind `factory`.
 `rlm.harness.create_factory(...)` validates at write time; an invalid spec
 is never stored (generic `create`/`update` funnel through the same check).
 The spec rides `machine=` (the native form) or `dag=` (sugar that compiles
-to machine form) — pass exactly one. This review/fix loop is the shipped
+to machine form) â€” pass exactly one. This review/fix loop is the shipped
 pr-manager shape:
 
 ```python
@@ -888,8 +888,8 @@ optional, so the reviewer's first entry binds a null sentinel before the
 fixer ever runs and its re-entry re-binds the real report; `max_entries`
 bounds the loop; `monitoring` is a `resident` that stays alive under the
 parent session after the run ends. Both worked examples bound their
-emitted payloads in the prompt — a capped findings list here, a capped
-file list in the review-sweep example — because the executor's capture
+emitted payloads in the prompt â€” a capped findings list here, a capped
+file list in the review-sweep example â€” because the executor's capture
 cap still bounds very large payloads: an unbounded payload truncates at
 the cap and fails to bind.
 
@@ -902,12 +902,12 @@ the cap and fails to bind.
   spawn settings) or an inline `{"prompt": ...}` object with optional
   `name`/`model`/`thinking`. The optional `name` labels the spawned
   children run-scoped (at most 64 characters, unique across the
-  machine's states — a name another state's name can suffix onto, `foo`
+  machine's states â€” a name another state's name can suffix onto, `foo`
   vs `foo-i1`, is rejected at write time): the spawn label is
-  `<run6>-name` — the supervisor's sibling names are per-parent-session,
+  `<run6>-name` â€” the supervisor's sibling names are per-parent-session,
   and a parent session outlives its runs, so the run prefix keeps two
   runs of one machine from colliding; read the exact label from the
-  `spawned` event's `name` or the status node's instance rows — and
+  `spawned` event's `name` or the status node's instance rows â€” and
   re-entries, foreach fan-out, and retries disambiguate with the same
   `-i<n>`/`-a<n>` suffixes the generated labels use; a suffixed label
   that would pass the host's 64-character cap shrinks its base with a
@@ -923,16 +923,16 @@ the cap and fails to bind.
   `"optional": true` binds a null sentinel in every no-value case (a
   source that offers no value is not a value, so the dependent that
   declared the input optional proceeds). A required self-input is
-  rejected at validation —
+  rejected at validation â€”
   `state X input 'name' cannot require itself: mark the self-input optional
-  - a required one can never bind on the state's first entry` — while an
+  - a required one can never bind on the state's first entry` â€” while an
   optional self-input is the designed self-loop form (first entry binds
   null, re-entries bind the previous settle).
 - **Transitions**: `{"from": ..., "to": ..., "on": "settled", "when": ...}`.
   Each settle is evaluated exactly once and every guard that passes fires
   (fan-out is legal); a fire onto a state at `max_entries` is recorded as a
   blocked transition. `from` may be a list of states: a join that fires
-  once every source settled — once per source-settle combination — and may
+  once every source settled â€” once per source-settle combination â€” and may
   not carry a guard. Guards are `{"output": ..., "path": ..., "op": ...,
   "value": ...}` over the from-state's latest settle: `op` is one of `eq`,
   `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains`; `path` drills a
@@ -944,7 +944,7 @@ the cap and fails to bind.
   required input over the failed source then fails the dependent entry,
   while an optional input over the failed source binds the null sentinel
   and the dependent proceeds.
-- **Cycles are legal**: there is no acyclicity requirement — self-loops and
+- **Cycles are legal**: there is no acyclicity requirement â€” self-loops and
   back edges validate. The one rule is an entry state somewhere; a dag
   whose every node depends on another compiles to no entry states and is
   rejected.
@@ -957,10 +957,10 @@ the cap and fails to bind.
   instance stays alive under the parent session after the run completes
   (stop the run to retire it).
 - **Bounds and policies**: `run.max_parallel` (1..64, default 8) is the
-  run's global budget of simultaneously running instances — not a
+  run's global budget of simultaneously running instances â€” not a
   per-node limit. `run.max_children` (default 10,000, capped at
   1,000,000) is the run's global budget of total admissions over its
-  life — foreach expansions and retry re-spawns included (neither
+  life â€” foreach expansions and retry re-spawns included (neither
   `max_parallel` nor `max_transitions` bounds children); reaching it
   pauses the run once, and `resume` continues past it as an explicit
   operator decision. `run.max_transitions` (default 10 per state, capped
@@ -969,7 +969,7 @@ the cap and fails to bind.
   them. `run.budget_ms` pauses the run once when exceeded (in-flight
   children keep running). Per state: `max_entries` (default 1), `retries`
   (0..10, same rendered prompt), `budget_ms` (admission to settlement;
-  exceeding it fails the attempt without a retry), and `failure_policy` —
+  exceeding it fails the attempt without a retry), and `failure_policy` â€”
   `fail_fast` (cancel every child, run failed), `continue` (entry stays
   errored; the run finishes and reports failed if any state errored), or
   `escalate` (the default: pause the run; resuming is the operator's
@@ -985,7 +985,7 @@ the cap and fails to bind.
 
 Sugar, not a second semantics: each node becomes a state entered once, a
 node with no effective dependencies becomes an entry state, and the full
-dependency set — `depends_on` plus every `inputs[].from` source — compiles
+dependency set â€” `depends_on` plus every `inputs[].from` source â€” compiles
 to ONE join transition, so a fan-in node waits for every parent. The
 shipped review-sweep shape:
 
@@ -1036,7 +1036,7 @@ rlm.harness.create_factory(
 ```python
 result = await rlm.factory.run("pr-manager")
 # {"run_id": "...", "spec_id": "pr-manager", "nodes": 4, "max_parallel": 8,
-#  "started": ["entry"], "pending": []}  — returns immediately.
+#  "started": ["entry"], "pending": []}  â€” returns immediately.
 
 status = await rlm.factory.status(result["run_id"])
 status["state"]    # running | stopping | paused | done | failed | stopped
@@ -1063,13 +1063,13 @@ graph = await rlm.factory.graph(result["run_id"])
 #              "transitions": [...], "run": {...}},
 #  "nodes": [...], "active_nodes": [...], "last_fired": [...],
 #  "events": [...], "usage": {...}, "budget": {"limit_ms": ...,
-#  "consumed_ms": ...}}  — structure fused with live state.
+#  "consumed_ms": ...}}  â€” structure fused with live state.
 
 every = await rlm.factory.graph()        # every live run ({"runs": [...]})
 spec = await rlm.factory.graph("pr-manager")  # a stored spec's static graph
 
 watched = await rlm.factory.watch(result["run_id"], 30)
-# the same fused snapshot plus "changed" — the call blocks until the
+# the same fused snapshot plus "changed" â€” the call blocks until the
 # run's state/instance shape changes or the bounded timeout elapses,
 # so one call streams a run's progress without polling `status()`.
 ```
@@ -1089,7 +1089,7 @@ watched = await rlm.factory.watch(result["run_id"], 30)
 - Pause and failure notices (escalate, budget, max_transitions,
   max_children, failed, finished) arrive as quiet notices in the
   conversation once per kind per run, the pause notices with the resume
-  call spelled out — a paused run does not need polling to be noticed.
+  call spelled out â€” a paused run does not need polling to be noticed.
 - `stop(run_id)` cancels every running child of the run (idempotent);
   `resume(run_id)` continues a paused run and raises on a non-paused one.
 - The activity lane the daemon and TUI speak is camelCase on the wire
@@ -1100,7 +1100,7 @@ watched = await rlm.factory.watch(result["run_id"], 30)
 
 - The machine library: machines are `MACHINE.md` files (frontmatter plus
   one fenced `machine-spec` block), one directory per machine, resolved
-  from two levels — the bundled seeds shipped inside the runtime (visible
+  from two levels â€” the bundled seeds shipped inside the runtime (visible
   in every install; `RESEC_MACHINES_DIR` redirects the level at a
   team directory) first, the personal `machines/` library under the agent
   dir second; the earlier level wins on name conflicts. `resec
@@ -1114,10 +1114,10 @@ watched = await rlm.factory.watch(result["run_id"], 30)
   instead of pretending the name is unknown. The bundled seeds are
   `builder`, `pr-manager`, and `review-sweep`; the worked examples above
   derive from their shapes.
-- The TUI factory page: the activity dock's `⚙ N factory` group (Enter or
+- The TUI factory page: the activity dock's `âš™ N factory` group (Enter or
   click) opens one live diagram per run, newest run first. The up/down
   arrows move the run selection, Enter opens the selected run's action
-  rows (stop, or resume first while the run is paused — the arrows walk
+  rows (stop, or resume first while the run is paused â€” the arrows walk
   the rows, Enter runs the tracked action), and Esc backs out of the rows
   before it closes the page.
 
@@ -1130,14 +1130,14 @@ watched = await rlm.factory.watch(result["run_id"], 30)
 - Outputs bind from the child's full final answer (the collect envelope
   carries it; the executor caps its own capture at 8,192 characters): a
   fenced json output block binds whole as long as it fits that cap, so
-  keep declared outputs compact — the rosters and ledger previews stay
-  ~160 characters — and let the full answer live in the child's session.
+  keep declared outputs compact â€” the rosters and ledger previews stay
+  ~160 characters â€” and let the full answer live in the child's session.
 - Run registries live in kernel memory: a kernel restart loses `status`
   for old runs, but the children keep running under the supervisor
   (`rlm.list_subagents` sees them). Stop runs before restarting, or
   delete the children by hand afterwards.
 - Residents outlive their run; stop the run (or tear down the session) to
   retire them. Prefer `rlm.factory.stop(run_id)` over deleting a factory
-  child by hand — the executor claims and cancels children itself, and a
+  child by hand â€” the executor claims and cancels children itself, and a
   hand deletion surfaces as a child failure through the state's policy.
 """

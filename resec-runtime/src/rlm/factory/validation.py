@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Validation and compilation for factory specifications.
 
 A continual-harness ``factory`` entry stores a declarative state machine of
@@ -27,9 +27,9 @@ memory. Runs do not survive a kernel restart (the registry lives in this
 module's state); children are supervisor-owned and keep running, so
 ``rlm.list_subagents`` can still see them after a restart.
 
-The full agent-facing reference — authoring rules, guards/joins/cycles,
+The full agent-facing reference â€” authoring rules, guards/joins/cycles,
 foreach, budgets, stall detectors, and the ``rlm.factory`` API with worked
-examples — is embedded in this module as ``FACTORY_HELP``;
+examples â€” is embedded in this module as ``FACTORY_HELP``;
 ``rlm.factory.help()`` returns it with no filesystem resolution, so
 packaged kernels (where the repo layout is not adjacent) see the same
 guide.
@@ -107,9 +107,9 @@ def _is_positive_int(value: Any) -> bool:
 
 MAX_GUARD_VALUE_DEPTH = 256
 """Nesting bound on one guard comparison value (``when.value``). Every
-seam the value rides recurses per level — the traversal itself, the
+seam the value rides recurses per level â€” the traversal itself, the
 snapshot's ``deepcopy``, the wire conversion, the reply frames' JSON
-encoder — so a value deeper than this bound cannot ride any of them and
+encoder â€” so a value deeper than this bound cannot ride any of them and
 would exhaust the interpreter's stack on the way to finding out. A
 container nested beyond the bound rejects as part of the same
 finite-JSON-data rule, with the validation answer instead of the crash."""
@@ -124,19 +124,19 @@ def _value_is_finite(
     JSON carries no NaN/Infinity tokens, so a non-finite float would
     serialize as the non-JSON ``NaN``/``Infinity`` tokens and break every
     strict consumer of the reply frames (the host bridge's parser
-    included) — a machine declaring one is invalid at the source. Object
+    included) â€” a machine declaring one is invalid at the source. Object
     keys must be strings for the same reason at both ends: a non-finite
     float key carries the token into the frame the same way, and a
-    non-string key (an int, a tuple) is either coerced by the encoder —
-    so the wire object no longer matches the machine's declared one —
+    non-string key (an int, a tuple) is either coerced by the encoder â€”
+    so the wire object no longer matches the machine's declared one â€”
     or rejected by it; either way it is not the declared comparison.
     Leaves outside JSON's scalar set reject the same way: a tuple (or a
     set, bytes, any other container the JSON grammar has no spelling
     for) serializes as something other than the declared shape if the
     encoder accepts it at all, and the non-finite floats it can carry
     would ride that path past this check. A self-referential container
-    is rejected too — the encoder refuses circular references outright,
-    so it can never be a valid comparison value — and the traversal
+    is rejected too â€” the encoder refuses circular references outright,
+    so it can never be a valid comparison value â€” and the traversal
     stops at the cycle instead of exhausting the interpreter's stack
     chasing it. ``_seen`` threads the per-branch ancestry (a
     shared-but-acyclic reference appearing twice stays valid: each

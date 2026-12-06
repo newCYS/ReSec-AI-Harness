@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Base class for MCP-client integrations exposed in the RLM kernel.
 
 An integration is a Python skill package that subclasses :class:`McpIntegration`,

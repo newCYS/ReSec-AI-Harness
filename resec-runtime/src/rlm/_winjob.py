@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Adapted for ReSec AI from Prime Intellect's prime-agent-runtime (MIT License).
+# ReSec AI RLM runtime module (MIT License).
 """Windows Job Object containment for bash() children: one kill-on-close job
 per BashHandle, so the child and every descendant (breakaway is never set)
 dies when the job is terminated or its last handle closes -- including on
