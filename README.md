@@ -26,14 +26,14 @@
 
 <br>
 
-<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 17 of 18 roadmap phases verified" width="100%">
+<img src="docs/assets/stats.svg" alt="670K+ lines of Rust, 16 crates, 5,800+ test functions, unsafe_code forbidden, 18 of 18 roadmap phases verified" width="100%">
 
 <br>
 
 `resec` is a coding agent that runs in your terminal, headless in scripts, or as a background daemon behind an HTTP/SSE and ACP API. It talks to Anthropic, OpenAI, Gemini, Bedrock, Mistral and a long tail of OpenAI-compatible providers. It reads the same `opencode.json`, `AGENTS.md` and markdown agents you may already have, and it runs every external program through a sandbox with deadlines and output caps.
 
 > [!NOTE]
-> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P16 have recorded verifier passes, and the session, tool, config, daemon and TUI layers are usable. Phase P17 is not done. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
+> **Status: early development (`0.10.0`).** The workspace builds, phases P00 to P17 have recorded verifier passes — all 18 roadmap phases verified — and the session, tool, config, daemon, sandbox, benchmarking, and TUI layers are usable. Public APIs, wire formats and storage layouts may still change. See the [roadmap](#roadmap).
 
 <br>
 
@@ -107,6 +107,7 @@ An isolated Python REPL kernel lets the agent spawn sub-agents as function calls
 | **Shader Translation** | Typed SSA shader IR with SHA-256 addressing, clean-room 5-target translation (`GLSL`, `HLSL`, `WGSL`, `MSL`, `SPIR-V` assembly), deterministic fragment rasterizer with pixel-level differential verification, and SQLite KG persistence. |
 | **Secure Coding** | Deterministic 7-class CWE vulnerability finder with secret redaction, non-weaponized proof harness, exact-once remediation synthesis and patching, precision/recall/fix-rate evaluation, P11 Sentinel gating, and SQLite KG persistence. |
 | **OS Sandboxes** | Multi-platform OS sandbox policy compilation (`Landlock`/`seccomp`, `Seatbelt`, `Windows` Job Object), host environment secret scrubbing, structural verifier isolation (`VerifierBoundaryGuard` + `SHA-256` grader sealing), P11 Sentinel output audit, and SQLite KG provenance. |
+| **Benchmarks & Release** | Versioned benchmark tasksets with gold/no-op validation under P16 structural verifier isolation, deterministic baseline-vs-candidate parity diff gating, bounded held-out hillclimbing with automatic regression/Sentinel/reward-hack rollback, `SHA-256` release manifests, and SQLite KG provenance. |
 
 </details>
 
@@ -391,22 +392,11 @@ CI runs clippy on Linux, macOS and Windows, shards the test suite, smoke-tests m
 
 ## Roadmap
 
-<img src="docs/assets/roadmap.svg" alt="Roadmap: phases P00 to P16 complete, P17 planned" width="100%">
+<img src="docs/assets/roadmap.svg" alt="Roadmap: all 18 phases (P00 to P17) complete" width="100%">
 
 <br>
 
-The roadmap is deliberately honest: code that exists in the ported chassis is not counted as complete until its phase verifier passes.
-
-<details>
-<summary><b>What each remaining phase delivers</b></summary>
-
-<br>
-
-| Phase | Scope |
-|---|---|
-| **P17** | Benchmark tasksets, gold and no-op validation, parity diffs, hillclimbing, release pipeline. |
-
-</details>
+The roadmap is deliberately honest: code that exists in the ported chassis is not counted as complete until its phase verifier passes. All 18 planned phases (`P00` through `P17`) now have independent verifier passes in fresh worktrees.
 
 <br>
 
