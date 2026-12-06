@@ -110,16 +110,22 @@ fn branding_grep_gate_crates_free_of_upstream_product_names() {
 #[test]
 fn branding_audit_and_spec_docs_exist() {
     let root = workspace_root();
-    let branding_doc = std::fs::read_to_string(root.join("docs/BRANDING.md"))
-        .expect("docs/BRANDING.md must exist");
-    assert!(branding_doc.contains("ReSec AI"));
-    assert!(branding_doc.contains("ai.resec"));
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md must exist");
+    assert!(readme.contains("ReSec AI"));
+    assert!(readme.contains("install.sh"));
+    assert!(readme.contains("install.ps1"));
 
-    let audit_doc = std::fs::read_to_string(root.join("docs/branding-audit.md"))
-        .expect("docs/branding-audit.md must exist");
-    assert!(audit_doc.contains("user-visible"));
-    assert!(audit_doc.contains("wire-internal"));
-    assert!(audit_doc.contains("comment"));
+    for installer in ["install.sh", "install.ps1"] {
+        let content = std::fs::read_to_string(root.join(installer))
+            .unwrap_or_else(|_| panic!("{installer} must exist"));
+        let lower = content.to_ascii_lowercase();
+        for needle in ["prime-agent", "prime agent", "prime intellect"] {
+            assert!(
+                !lower.contains(needle),
+                "{installer} must not contain `{needle}`"
+            );
+        }
+    }
 }
 
 #[test]

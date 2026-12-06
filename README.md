@@ -427,7 +427,7 @@ ReSec-AI-Harness/
 ├── resec-runtime/   Python RLM kernel sidecar and factory machines
 ├── skills/          13 bundled kernel skills
 ├── vendor/          patched crossterm (caps the kitty-support query poll at 250 ms)
-├── docs/            branding spec, audit, README assets
+├── docs/            README SVG assets
 ├── install.sh       Unix/macOS/Git Bash one-command installer
 ├── install.ps1      Windows PowerShell one-command installer
 ├── scripts/         CI test sharding tools
