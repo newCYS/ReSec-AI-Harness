@@ -13,12 +13,17 @@ use crate::Model;
 
 pub const PACKAGED_MODEL_CATALOG_FILE: &str = "models.bundled.json";
 
+/// Compile-time fallback copy of `models.bundled.json` so standalone binaries
+/// launched outside the source tree or staged layout still load the full catalog.
+const EMBEDDED_MODEL_CATALOG: &str = include_str!("../assets/models.bundled.json");
+
 /// The packaged MCP services asset file name (parsed by the plugins lane).
 pub const PACKAGED_MCP_CATALOG_FILE: &str = "mcp-services.bundled.json";
 
 #[derive(Debug, Clone)]
 pub struct BundledAssets {
     dir: PathBuf,
+    allow_embedded_fallback: bool,
 }
 
 impl BundledAssets {
@@ -44,12 +49,16 @@ impl BundledAssets {
     pub fn at_package_root() -> Self {
         Self {
             dir: Self::package_dir(),
+            allow_embedded_fallback: true,
         }
     }
 
     /// Assets at an explicit directory (tests, staged installs).
     pub fn from_dir(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            allow_embedded_fallback: false,
+        }
     }
 
     #[must_use]
@@ -72,6 +81,9 @@ impl BundledAssets {
             Path::new("crates/resec-models/assets").join(PACKAGED_MODEL_CATALOG_FILE);
         if workspace_models.is_file() {
             return std::fs::read_to_string(workspace_models).ok();
+        }
+        if self.allow_embedded_fallback {
+            return Some(EMBEDDED_MODEL_CATALOG.to_string());
         }
         None
     }
@@ -223,5 +235,40 @@ mod tests {
         assert!(assets.read_mcp_services().is_some());
         assert!(assets.read_models().is_none());
         assert_eq!(assets.dir(), dir.path());
+    }
+
+    #[test]
+    fn embedded_fallback_loads_full_google_catalog_when_disk_asset_absent() {
+        let empty = tempfile::tempdir().unwrap();
+        let assets = BundledAssets {
+            dir: empty.path().to_path_buf(),
+            allow_embedded_fallback: true,
+        };
+        let raw = assets
+            .read_models()
+            .expect("embedded fallback should supply models.bundled.json");
+        let models = load_bundled_models(&raw, &PinnedTemplates::from_compiled())
+            .expect("embedded catalog should pin cleanly");
+        let google_ids: Vec<&str> = models
+            .iter()
+            .filter(|m| m.provider == "google")
+            .map(|m| m.id.as_str())
+            .collect();
+        assert!(
+            google_ids.len() >= 10,
+            "expected at least 10 google provider models, got {}: {google_ids:?}",
+            google_ids.len()
+        );
+        for required in [
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-2.5-pro",
+            "gemini-flash-latest",
+        ] {
+            assert!(
+                google_ids.contains(&required),
+                "missing google model {required} in {google_ids:?}"
+            );
+        }
     }
 }

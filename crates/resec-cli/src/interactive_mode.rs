@@ -458,10 +458,24 @@ fn build_tui_options(
     let mut registry =
         resec_core::models::ModelRegistry::create(auth, config.agent_dir.join("models.json"));
     registry.load_private_authorization_from_cache();
-    let catalog: Vec<resec_types::ai::Model> =
-        registry.get_available().into_iter().cloned().collect();
-    let configured_providers: std::collections::HashSet<String> =
-        catalog.iter().map(|model| model.provider.clone()).collect();
+    let available = registry.get_available();
+    let configured_providers: std::collections::HashSet<String> = available
+        .iter()
+        .map(|model| model.provider.clone())
+        .collect();
+    let available_keys: std::collections::HashSet<(&str, &str)> = available
+        .iter()
+        .map(|model| (model.provider.as_str(), model.id.as_str()))
+        .collect();
+    let catalog: Vec<resec_types::ai::Model> = registry
+        .get_all()
+        .iter()
+        .filter(|model| {
+            !resec_core::models::is_private_prime_inference_model(model)
+                || available_keys.contains(&(model.provider.as_str(), model.id.as_str()))
+        })
+        .cloned()
+        .collect();
     let settings = resec_core::settings::SettingsManager::create(&config.cwd, &config.agent_dir);
     let recent = settings.get_recent_models();
     let default_thinking_level = settings
